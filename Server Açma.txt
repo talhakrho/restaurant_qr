@@ -1,0 +1,18 @@
+Tarayıcıdan localhost girip phpmyadmin üzerinden veritabanına giriş yapabilir.
+
+XAMPP -> Yönetici Olarak Çalıştır + APACHE ve MYSQL aç
+IIS aç
+PowerShell/Terminal aç ->
+ 	
+cd %USERPROFILE%\Desktop\kod\restaurant_qr\qr_restaurant
+python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload  	
+
+<- Bu kodları yapıştır
+
+Admin Paneli -> http://localhost:8000/static/admin.html
+
+Kasa/Garson Paneli -> http://localhost:8000/static/pos.htm
+
+Mutfak Paneli -> http://localhost:8000/static/kitchen.html
+
+Müşteri Paneli -> http://localhost:8000/static/customer.html?table=1

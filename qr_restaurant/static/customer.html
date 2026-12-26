@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Restoran Sipariş & Menü</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f4f6f9; margin: 0; padding: 15px; padding-bottom: 150px; }
+        .header { text-align: center; background: #2c3e50; color: white; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
+        .timer-box { background: #e67e22; color: white; text-align: center; padding: 10px; border-radius: 8px; margin-bottom: 15px; display: none; font-weight: bold; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 15px; }
+        .card { background: white; border-radius: 8px; padding: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); text-align: center; display: flex; flex-direction: column; justify-content: space-between; }
+        .card h4 { margin: 10px 0 5px 0; font-size: 16px; color: #2c3e50; }
+        .price { color: #2ecc71; font-weight: bold; font-size: 16px; margin-bottom: 10px; }
+        
+        .quantity-control { display: flex; align-items: center; justify-content: center; gap: 8px; }
+        .btn-qty { background: #e74c3c; color: white; border: none; width: 32px; height: 32px; border-radius: 6px; font-size: 18px; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+        .btn-qty.btn-plus { background: #2ecc71; }
+        .qty-number { font-size: 16px; font-weight: bold; width: 25px; text-align: center; color: #2c3e50; }
+        .btn-add-initial { background: #3498db; color: white; border: none; padding: 8px; border-radius: 5px; cursor: pointer; font-weight: bold; width: 100%; }
+
+        .bottom-bar { position: fixed; bottom: 0; left: 0; right: 0; background: white; border-top: 2px solid #ddd; padding: 10px 15px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 -2px 10px rgba(0,0,0,0.1); }
+        .bar-actions { display: flex; gap: 8px; }
+        .btn-action { flex: 1; padding: 10px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; color: white; }
+        .btn-waiter { background: #f1c40f; color: #2c3e50; }
+        .btn-bill { background: #e74c3c; }
+        .btn-split { background: #9b59b6; }
+        .btn-cart { background: #2ecc71; font-size: 16px; font-weight: bold; }
+
+        /* HESAP BÖLME MODALI */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); justify-content: center; align-items: center; }
+        .modal-content { background: white; padding: 20px; border-radius: 8px; width: 90%; max-width: 350px; text-align: center; }
+        .modal-content input { width: 80px; padding: 8px; font-size: 18px; text-align: center; margin: 10px 0; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h2 id="table-title">Masa Sipariş Menüsü</h2>
+    </div>
+
+    <div id="timer" class="timer-box">
+        ⏱️ Tahmini Hazırlanma Süresi: <span id="time-left">0</span> dakika
+    </div>
+
+    <div id="product-grid" class="grid">
+        <p>Menü yükleniyor...</p>
+    </div>
+
+    <!-- ALT BARDAN HESAP BÖLME BUTONU -->
+    <div class="bottom-bar">
+        <button id="cart-btn" class="btn-action btn-cart" onclick="sendOrder()">🛒 Sepeti Onayla (0.00 TL)</button>
+        <div class="bar-actions">
+            <button class="btn-action btn-split" onclick="openSplitModal()">➗ Hesap Böl</button>
+            <button class="btn-action btn-waiter" onclick="callWaiter()">🔔 Garson</button>
+            <button class="btn-action btn-bill" onclick="requestBill()">📜 Hesap İste</button>
+        </div>
+    </div>
+
+    <!-- HESAP BÖLME PENCERESİ (MODAL) -->
+    <div id="split-modal" class="modal">
+        <div class="modal-content">
+            <h3>➗ Kişi Başı Hesap Hesapla</h3>
+            <p>Masanızdaki Kişi Sayısı:</p>
+            <input type="number" id="people-count" value="2" min="1" onchange="calculateSplit()">
+            <div style="margin: 15px 0; font-size: 18px;">
+                Kişi Başı Düşen: <br><b id="per-person-amount" style="color: #2ecc71; font-size: 22px;">0.00 TL</b>
+            </div>
+            <button class="btn-action btn-waiter" style="width: 100%;" onclick="closeSplitModal()">Kapat</button>
+        </div>
+    </div>
+
+<script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const tableId = urlParams.get('table') || '1';
+    document.getElementById('table-title').innerText = `Masa ${tableId} - Sipariş Menüsü`;
+
+    let cart = [];
+    let productsList = [];
+
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/customer/${tableId}`);
+
+    ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.event === 'time_updated') {
+            document.getElementById('timer').style.display = 'block';
+            document.getElementById('time-left').innerText = data.estimated_time;
+            alert(`Aşçı siparişinizi onayladı! Tahmini süre: ${data.estimated_time} dk`);
+        } else if (data.event === 'order_ready') {
+            document.getElementById('timer').style.display = 'none';
+            alert("🎉 Siparişiniz hazırlandı!");
+        } else if (data.event === 'order_rejected') {
+            document.getElementById('timer').style.display = 'none';
+            alert("❌ Siparişiniz iptal edildi.");
+        } else if (data.event === 'table_closed') {
+            alert("Ödemeniz alındı. Teşekkür ederiz! 😊");
+            location.reload();
+        }
+    };
+
+    async function fetchProducts() {
+        try {
+            const res = await fetch('/api/products');
+            productsList = await res.json();
+            renderProducts();
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    function renderProducts() {
+        const grid = document.getElementById('product-grid');
+        grid.innerHTML = '';
+
+        productsList.forEach(p => {
+            const itemInCart = cart.find(item => item.product_id === p.id);
+            const quantity = itemInCart ? itemInCart.quantity : 0;
+
+            let controlHtml = quantity > 0 ? `
+                <div class="quantity-control">
+                    <button class="btn-qty" onclick="changeQuantity(${p.id}, -1)">-</button>
+                    <span class="qty-number">${quantity}</span>
+                    <button class="btn-qty btn-plus" onclick="changeQuantity(${p.id}, 1)">+</button>
+                </div>
+            ` : `
+                <button class="btn-add-initial" onclick="changeQuantity(${p.id}, 1)">Ekle</button>
+            `;
+
+            grid.innerHTML += `
+                <div class="card">
+                    <h4>${p.name}</h4>
+                    <div class="price">${p.price} TL</div>
+                    ${controlHtml}
+                </div>
+            `;
+        });
+    }
+
+    function changeQuantity(id, delta) {
+        const product = productsList.find(p => p.id === id);
+        if (!product) return;
+
+        let itemInCart = cart.find(item => item.product_id === id);
+
+        if (itemInCart) {
+            itemInCart.quantity += delta;
+            if (itemInCart.quantity <= 0) {
+                cart = cart.filter(item => item.product_id !== id);
+            }
+        } else if (delta > 0) {
+            cart.push({ product_id: id, name: product.name, price: product.price, quantity: 1 });
+        }
+
+        renderProducts();
+        updateCartBar();
+    }
+
+    function updateCartBar() {
+        const total = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+        document.getElementById('cart-btn').innerText = `🛒 Sepeti Onayla (${total.toFixed(2)} TL)`;
+        calculateSplit();
+    }
+
+    // HESAP BÖLME FONKSİYONLARI
+    function openSplitModal() {
+        document.getElementById('split-modal').style.display = 'flex';
+        calculateSplit();
+    }
+
+    function closeSplitModal() {
+        document.getElementById('split-modal').style.display = 'none';
+    }
+
+    function calculateSplit() {
+        const total = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+        const people = parseInt(document.getElementById('people-count').value) || 1;
+        const perPerson = total / people;
+        document.getElementById('per-person-amount').innerText = `${perPerson.toFixed(2)} TL`;
+    }
+
+    function sendOrder() {
+        if (cart.length === 0) return alert("Sepetiniz boş!");
+        ws.send(JSON.stringify({ action: 'new_order', items: cart }));
+        alert("Siparişiniz iletildi!");
+        cart = [];
+        renderProducts();
+        updateCartBar();
+    }
+
+    function callWaiter() { ws.send(JSON.stringify({ action: 'call_waiter' })); }
+    function requestBill() { ws.send(JSON.stringify({ action: 'request_bill' })); }
+
+    fetchProducts();
+</script>
+
+</body>
+</html>
