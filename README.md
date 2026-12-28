@@ -27,6 +27,7 @@ Dört ekran aynı sunucu üzerinden gerçek zamanlı çalışır:
 - MySQL (`mysql-connector-python`)
 - `qrcode` + Pillow (QR kod üretimi)
 - HTML, CSS, JavaScript (müşteri, mutfak, kasa ve yönetim arayüzleri)
+- `websockets` (Uvicorn'un WebSocket desteği için gerekir)
 
 ## Kurulum
 
@@ -51,7 +52,7 @@ python -m venv .venv
 # Linux / macOS:
 source .venv/bin/activate
 
-pip install fastapi uvicorn mysql-connector-python qrcode pillow
+pip install fastapi uvicorn websockets mysql-connector-python qrcode pillow
 ```
 
 4. **Sunucuyu başlat:**
