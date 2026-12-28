@@ -30,8 +30,13 @@ Dört ekran aynı sunucu üzerinden gerçek zamanlı çalışır:
 
 ## Kurulum
 
-1. **MySQL'i başlat.** XAMPP kullanıyorsan Apache ve MySQL'i aç. phpMyAdmin'de `qr_restaurant` adında bir veritabanı oluştur.
-   Gerekli tablolar: `admins`, `tables`, `products`, `orders`, `order_items`. (Bu tabloların SQL şeması depoda yok; kendi veritabanındaki yapıyı kullan veya bir `schema.sql` dosyası ekle.)
+1. **MySQL'i başlat ve veritabanını kur.** XAMPP kullanıyorsan Apache ve MySQL'i aç. Ardından kök dizindeki `schema.sql` dosyasını içe aktar:
+
+```bash
+mysql -u root -p < schema.sql
+```
+
+   Alternatif: phpMyAdmin'de **İçe Aktar** sekmesinden `schema.sql` dosyasını yükle. Dosya `qr_restaurant` veritabanını ve şu tabloları oluşturur: `admins`, `tables`, `products`, `orders`, `order_items`.
 
 2. **Veritabanı bilgilerini gir.** `qr_restaurant/database.py` içindeki `user`, `password` ve `database` değerlerini kendi MySQL bilgilerine göre düzenle.
 
