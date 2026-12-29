@@ -1,0 +1,92 @@
+/* Restoran QR: ortak arayüz. Renkler: nar, safran, fıstık yeşili. */
+:root {
+  color-scheme: light;
+  --bg: #f7f5f8; --card: #ffffff; --soft: #f0ecf1; --text: #24121d; --muted: #6d5c67; --line: #e6dfe6;
+  --accent: #b3123f; --accent-press: #8f0c31; --on-accent: #ffffff; --saffron: #f2ab1d; --night: #2b0f20;
+  --wait: #855000; --wait-bg: #fdefcd; --ok: #3f6212; --ok-bg: #e8f3d2; --bad: #b42318; --bad-bg: #fde4e1;
+  --radius: 20px; --shadow: 0 1px 2px rgb(43 15 32 / .06), 0 14px 32px -20px rgb(43 15 32 / .4);
+  --spring: cubic-bezier(.34, 1.56, .64, 1); --out: cubic-bezier(.16, 1, .3, 1);
+}
+body.dark {
+  color-scheme: dark;
+  --bg: #170c13; --card: #24141e; --soft: #35202d; --text: #f8eff4; --muted: #bda9b5; --line: #432b39;
+  --accent: #ff7093; --accent-press: #ff93ad; --on-accent: #2b0512;
+  --wait: #ffc95c; --wait-bg: #40300f; --ok: #bfe07a; --ok-bg: #2a3813; --bad: #ff9d94; --bad-bg: #45201d;
+  --shadow: none;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body { font-family: "Segoe UI Variable Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; -webkit-tap-highlight-color: transparent; }
+h1, h2, h3 { font-family: "Segoe UI Variable Display", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.2; }
+h1 { font-size: 1.4rem; font-weight: 800; letter-spacing: -.02em; }
+h2 { font-size: 1.1rem; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .5; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .85rem clamp(1rem, 3vw, 2rem); background: color-mix(in srgb, var(--card) 82%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
+.wrap { width: min(100%, 90rem); margin: 0 auto; padding: 1.25rem clamp(1rem, 3vw, 2rem) 2rem; }
+.section-title { margin: 1.75rem 0 .75rem; }
+.muted { color: var(--muted); }
+
+.pill { display: inline-flex; align-items: center; gap: .5rem; padding: .3rem .75rem; border-radius: 99px; background: var(--bad-bg); color: var(--bad); font-size: .82rem; font-weight: 600; white-space: nowrap; transition: background-color .4s, color .4s; }
+.pill::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+#connection.on::before { animation: breathe 2.4s ease-in-out infinite; }
+.pill.on { background: var(--ok-bg); color: var(--ok); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1.1rem; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 44px; padding: .5rem 1rem; border: 1px solid transparent; border-radius: 14px; background: var(--soft); font-weight: 600; transition: transform .35s var(--spring), background-color .2s, border-color .2s, box-shadow .25s; }
+.btn:not(:disabled):active { transform: scale(.95); transition-duration: .08s; }
+.btn-primary { background: var(--accent); color: var(--on-accent); }
+.btn-line { background: transparent; border-color: var(--line); }
+.btn-danger { background: transparent; border-color: var(--line); color: var(--bad); }
+.btn-block { width: 100%; }
+@media (hover: hover) {
+  .btn:not(:disabled):hover { transform: translateY(-2px); }
+  .btn:not(:disabled):active { transform: scale(.95); }
+  .btn-primary:not(:disabled):hover { background: var(--accent-press); box-shadow: 0 10px 20px -12px var(--accent); }
+  .btn-line:hover { background: var(--soft); }
+  .btn-danger:hover { background: var(--bad-bg); border-color: transparent; }
+}
+
+.field { width: 100%; min-height: 44px; padding: .5rem .8rem; border: 1px solid var(--line); border-radius: 14px; background: var(--card); transition: border-color .2s, box-shadow .2s; }
+.field:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1rem; align-items: start; }
+.empty { grid-column: 1 / -1; padding: 3rem 1rem; border: 2px dashed var(--line); border-radius: var(--radius); text-align: center; color: var(--muted); animation: rise .5s var(--out) backwards; }
+.lines { list-style: none; margin: .75rem 0; }
+.lines li { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid var(--line); }
+.lines li:last-child { border-bottom: 0; }
+.row { display: flex; gap: .5rem; flex-wrap: wrap; }
+.row > .btn { flex: 1; }
+
+/* Sırayla beliren listeler */
+.intro > * { animation: rise .6s var(--out) backwards; }
+.intro > :nth-child(2) { animation-delay: .06s; }
+.intro > :nth-child(3) { animation-delay: .12s; }
+.intro > :nth-child(4) { animation-delay: .18s; }
+.intro > :nth-child(5) { animation-delay: .24s; }
+.intro > :nth-child(n+6) { animation-delay: .3s; }
+.leaving { pointer-events: none; animation: leave .28s ease-in forwards; }
+
+.toasts { position: fixed; z-index: 30; top: 4.5rem; left: 50%; transform: translateX(-50%); display: grid; gap: .5rem; width: min(92vw, 24rem); pointer-events: none; }
+.toast { padding: .85rem 1rem; border-radius: 16px; background: var(--text); color: var(--bg); font-weight: 600; text-align: center; box-shadow: 0 16px 34px -14px rgb(0 0 0 / .5); animation: drop .5s var(--spring); }
+.toast.ok { background: var(--ok); color: var(--card); }
+.toast.bad { background: var(--bad); color: var(--card); }
+.toast.leaving { animation: leave .28s ease-in forwards; }
+
+dialog { margin: auto; width: min(92vw, 23rem); padding: 1.5rem; border: 1px solid var(--line); border-radius: 24px; background: var(--card); color: var(--text); }
+dialog[open] { animation: bloom .4s var(--spring); }
+dialog::backdrop { background: rgb(23 6 16 / .6); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); animation: fade .25s; }
+dialog h2 { margin-bottom: .4rem; }
+dialog .field { margin-top: .8rem; }
+dialog .row { margin-top: 1.1rem; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(18px); } }
+@keyframes drop { from { opacity: 0; transform: translateY(-22px) scale(.92); } }
+@keyframes leave { to { opacity: 0; transform: scale(.92) translateY(-10px); } }
+@keyframes bloom { from { opacity: 0; transform: scale(.88) translateY(14px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes breathe { 50% { opacity: .35; transform: scale(.7); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; } }

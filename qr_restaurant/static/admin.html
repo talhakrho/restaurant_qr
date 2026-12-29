@@ -2,122 +2,116 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Restoran Admin Paneli</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Restoran Yönetim Paneli</title>
+    <link rel="stylesheet" href="/static/app.css?v=2">
     <style>
-        body { font-family: Arial, sans-serif; background-color: #f8f9fa; margin: 20px; }
-        .container { max-width: 950px; margin: auto; background: white; padding: 25px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
-        .login-box { max-width: 380px; margin: 80px auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.15); text-align: center; }
-        .login-box input, .pwd-box input { width: 100%; padding: 10px; margin: 8px 0; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
-        .btn { padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
-        .btn-primary { background: #3498db; color: white; }
-        .btn-add { background: #2ecc71; color: white; }
-        .btn-update { background: #3498db; color: white; }
-        .btn-delete { background: #e74c3c; color: white; }
-        .btn-logout { background: #7f8c8d; color: white; float: right; padding: 6px 12px; font-size: 14px; }
-        
-        /* Sekme Tasarımı */
-        .tabs { display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 2px solid #ddd; }
-        .tab-btn { padding: 10px 20px; border: none; background: #eee; cursor: pointer; font-weight: bold; border-radius: 5px 5px 0 0; }
-        .tab-btn.active { background: #34495e; color: white; }
+        .login { width: min(92vw, 23rem); margin: 14vh auto; padding: 1.6rem; display: grid; gap: .7rem; border-radius: 28px; animation: bloom .6s var(--spring) backwards; }
+        .login h1 { margin-bottom: .4rem; font-size: 1.8rem; }
+        .login.wrong { animation: shake .45s; }
+        body:has(.login:not([style*="none"])) { min-height: 100vh; background: radial-gradient(60rem 40rem at 85% -10%, #a3123f, transparent), radial-gradient(45rem 35rem at 5% 110%, #7a4a12, transparent), var(--night); }
+        .error-msg { display: none; color: var(--bad); font-weight: 600; }
+        .wrap { max-width: 64rem; }
+        .tabs { display: flex; gap: .3rem; padding: .3rem; margin-bottom: 1.25rem; border-radius: 14px; background: var(--soft); position: relative; isolation: isolate; }
+        .tabs::before { content: ""; position: absolute; z-index: -1; top: .3rem; bottom: .3rem; left: .3rem; width: calc((100% - 1.2rem) / 3); border-radius: 11px; background: var(--card); box-shadow: var(--shadow); transform: translateX(calc(var(--tab, 0) * (100% + .3rem))); transition: transform .45s var(--spring); }
+        .tab-btn { flex: 1 1 0; min-width: 0; transition: color .25s; min-height: 44px; padding: .4rem .9rem; border: 0; border-radius: 11px; background: transparent; color: var(--muted); font-weight: 600; white-space: nowrap; }
+        .tab-btn.active { color: var(--accent); }
         .tab-content { display: none; }
-        .tab-content.active { display: block; }
-
-        .form-group { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
-        input[type="text"], input[type="number"] { padding: 8px; border: 1px solid #ccc; border-radius: 4px; flex: 1; min-width: 150px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
-        th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
-        th { background-color: #34495e; color: white; }
-        .error-msg { color: #e74c3c; margin-top: 10px; display: none; font-weight: bold; }
-        .pwd-box { max-width: 400px; }
+        .tab-content.active { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+        .tab-content.active > * { animation: rise .5s var(--out) backwards; }
+        .tab-content.active > :nth-child(2) { animation-delay: .08s; }
+        @keyframes shake { 20%, 60% { transform: translateX(-9px); } 40%, 80% { transform: translateX(9px); } }
+        .card h2 { margin-bottom: .8rem; }
+        .form-group { display: flex; flex-wrap: wrap; gap: .6rem; }
+        .form-group .field { flex: 1; min-width: 10rem; width: auto; }
+        .pwd-box { max-width: 24rem; display: grid; gap: .6rem; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: .55rem .4rem; text-align: left; border-bottom: 1px solid var(--line); }
+        th { color: var(--muted); font-size: .85rem; }
+        td:last-child { white-space: nowrap; text-align: right; }
+        tr:last-child td { border-bottom: 0; }
+        @media (max-width: 720px) {
+            thead { display: none; }
+            table, tbody, tr, td { display: block; }
+            tr { padding: .8rem 0; border-bottom: 1px solid var(--line); }
+            td { padding: .25rem 0; border: 0; }
+            td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: .8rem; font-weight: 600; }
+            td:last-child { text-align: left; }
+        }
     </style>
 </head>
 <body>
 
-<!-- GİRİŞ FORMU -->
-<div id="login-section" class="login-box">
-    <h2>🔒 Admin Girişi</h2>
-    <input type="text" id="username" placeholder="Kullanıcı Adı">
-    <input type="password" id="password" placeholder="Şifre">
-    <button class="btn btn-primary" style="width: 100%;" onclick="login()">Giriş Yap</button>
-    <div id="login-error" class="error-msg">Hatalı Kullanıcı Adı veya Şifre!</div>
+<form id="login-section" class="card login" onsubmit="event.preventDefault(); login()">
+    <h1>Yönetici girişi</h1>
+    <input class="field" type="text" id="username" placeholder="Kullanıcı adı" aria-label="Kullanıcı adı" autocomplete="username">
+    <input class="field" type="password" id="password" placeholder="Şifre" aria-label="Şifre" autocomplete="current-password">
+    <button class="btn btn-primary btn-block">Giriş yap</button>
+    <div id="login-error" class="error-msg">Kullanıcı adı veya şifre hatalı.</div>
+</form>
+
+<div id="admin-section" style="display: none;">
+    <header class="topbar">
+        <h1>Yönetim</h1>
+        <button class="btn btn-line" onclick="logout()">Çıkış yap</button>
+    </header>
+    <main class="wrap">
+        <nav class="tabs">
+            <button class="tab-btn active" onclick="switchTab('products-tab', this)">Ürünler</button>
+            <button class="tab-btn" onclick="switchTab('tables-tab', this)">Masalar</button>
+            <button class="tab-btn" onclick="switchTab('security-tab', this)">Şifre</button>
+        </nav>
+
+        <div id="products-tab" class="tab-content active">
+            <section class="card">
+                <h2>Yeni ürün</h2>
+                <div class="form-group">
+                    <input class="field" type="text" id="new-name" placeholder="Ürün adı (örn. Adana kebap)" aria-label="Ürün adı">
+                    <input class="field" type="number" id="new-price" placeholder="Fiyat (TL)" step="0.01" aria-label="Fiyat">
+                    <button class="btn btn-primary" onclick="addProduct()">Ekle</button>
+                </div>
+            </section>
+            <section class="card">
+                <h2>Menü</h2>
+                <table>
+                    <thead><tr><th>Ürün adı</th><th>Fiyat (TL)</th><th>Menü durumu</th><th></th></tr></thead>
+                    <tbody id="product-table-body" class="intro"><tr><td colspan="4">Yükleniyor...</td></tr></tbody>
+                </table>
+            </section>
+        </div>
+
+        <div id="tables-tab" class="tab-content">
+            <section class="card">
+                <h2>Yeni masa</h2>
+                <div class="form-group">
+                    <input class="field" type="number" id="new-table-num" placeholder="Masa numarası" aria-label="Masa numarası">
+                    <button class="btn btn-primary" onclick="addTable()">Ekle</button>
+                </div>
+            </section>
+            <section class="card">
+                <h2>Masalar</h2>
+                <table>
+                    <thead><tr><th>Masa</th><th>Durum</th><th></th></tr></thead>
+                    <tbody id="table-list-body" class="intro"><tr><td colspan="3">Yükleniyor...</td></tr></tbody>
+                </table>
+            </section>
+        </div>
+
+        <div id="security-tab" class="tab-content">
+            <section class="card">
+                <h2>Şifre değiştir</h2>
+                <div class="pwd-box">
+                    <input class="field" type="password" id="old-pwd" placeholder="Mevcut şifre" aria-label="Mevcut şifre">
+                    <input class="field" type="password" id="new-pwd" placeholder="Yeni şifre" aria-label="Yeni şifre">
+                    <input class="field" type="password" id="new-pwd-confirm" placeholder="Yeni şifre (tekrar)" aria-label="Yeni şifre tekrar">
+                    <button class="btn btn-primary" onclick="changePassword()">Şifreyi güncelle</button>
+                </div>
+            </section>
+        </div>
+    </main>
 </div>
 
-<!-- YÖNETİM PANELİ -->
-<div id="admin-section" class="container" style="display: none;">
-    <button class="btn btn-logout" onclick="logout()">🚪 Çıkış Yap</button>
-    <h2>🛠️ Restoran Yönetim Paneli</h2>
-    <hr style="clear: both; margin-bottom: 20px;">
-
-    <!-- SEKMELER -->
-    <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab('products-tab', this)">🍕 Ürün Yönetimi</button>
-        <button class="tab-btn" onclick="switchTab('tables-tab', this)">🪑 Masa Yönetimi</button>
-        <button class="tab-btn" onclick="switchTab('security-tab', this)">🔑 Şifre Değiştir</button>
-    </div>
-
-    <!-- SEKME 1: ÜRÜN YÖNETİMİ -->
-    <div id="products-tab" class="tab-content active">
-        <h3>➕ Yeni Ürün Ekle</h3>
-        <div class="form-group">
-            <input type="text" id="new-name" placeholder="Ürün Adı (Örn: Adana Kebap)">
-            <input type="number" id="new-price" placeholder="Fiyat (TL)" step="0.01">
-            <button class="btn btn-add" onclick="addProduct()">Ürünü Kaydet</button>
-        </div>
-        <hr>
-        <h3>📋 Mevcut Ürünler ve Fiyat Düzenleme</h3>
-        <table>
-            <thead>
-                <tr>
-                    <th>ID</th>
-                    <th>Ürün Adı</th>
-                    <th>Fiyat (TL)</th>
-                    <th>Menü Durumu</th>
-                    <th>İşlemler</th>
-                </tr>
-            </thead>
-            <tbody id="product-table-body">
-                <tr><td colspan="5">Yükleniyor...</td></tr>
-            </tbody>
-        </table>
-    </div>
-
-    <!-- SEKME 2: MASA YÖNETİMİ -->
-    <div id="tables-tab" class="tab-content">
-        <h3>➕ Yeni Masa Ekle</h3>
-        <div class="form-group">
-            <input type="number" id="new-table-num" placeholder="Masa Numarası (Örn: 5)">
-            <button class="btn btn-add" onclick="addTable()">Masa Ekle</button>
-        </div>
-        <hr>
-        <h3>📋 Aktif Masalar</h3>
-        <table>
-            <thead>
-                <tr>
-                    <th>Masa ID</th>
-                    <th>Masa Numarası</th>
-                    <th>Masa Durumu</th>
-                    <th>İşlem</th>
-                </tr>
-            </thead>
-            <tbody id="table-list-body">
-                <tr><td colspan="4">Yükleniyor...</td></tr>
-            </tbody>
-        </table>
-    </div>
-
-    <!-- SEKME 3: ŞİFRE DEĞİŞTİRME (2 KERE TEKRARLI) -->
-    <div id="security-tab" class="tab-content">
-        <h3>🔑 Admin Şifresini Değiştir</h3>
-        <div class="pwd-box">
-            <input type="password" id="old-pwd" placeholder="Mevcut Şifre">
-            <input type="password" id="new-pwd" placeholder="Yeni Şifre">
-            <input type="password" id="new-pwd-confirm" placeholder="Yeni Şifre (Tekrar)">
-            <button class="btn btn-primary" style="width: 100%; margin-top: 10px;" onclick="changePassword()">Şifreyi Güncelle</button>
-        </div>
-    </div>
-</div>
-
+<script src="/static/ui.js?v=2"></script>
 <script>
     let activeAdminUser = 'admin';
 
@@ -129,8 +123,10 @@
             document.getElementById('admin-section').style.display = 'block';
             fetchAdminProducts();
             fetchTables();
+            // Satırlar yalnızca ilk açılışta sırayla belirsin, her güncellemede değil.
+            setTimeout(() => document.getElementById('product-table-body').classList.remove('intro'), 2000);
         } else {
-            document.getElementById('login-section').style.display = 'block';
+            document.getElementById('login-section').style.display = '';
             document.getElementById('admin-section').style.display = 'none';
         }
     }
@@ -141,6 +137,7 @@
         
         document.getElementById(tabId).classList.add('active');
         btn.classList.add('active');
+        btn.parentElement.style.setProperty('--tab', [...btn.parentElement.children].indexOf(btn));
     }
 
     async function login() {
@@ -162,6 +159,10 @@
             checkSession();
         } else {
             errorDiv.style.display = 'block';
+            const form = document.getElementById('login-section');
+            form.classList.remove('wrong');
+            void form.offsetWidth; // animasyonu yeniden başlat
+            form.classList.add('wrong');
         }
     }
 
@@ -181,11 +182,10 @@
         tables.forEach(t => {
             tbody.innerHTML += `
                 <tr>
-                    <td>${t.id}</td>
-                    <td><b>Masa ${t.table_number}</b></td>
-                    <td>${t.status === 'empty' ? '🟢 Boş' : '🔴 Dolu/Aktif'}</td>
+                    <td data-label="Masa"><b>Masa ${t.table_number}</b></td>
+                    <td data-label="Durum"><span class="pill${t.status === 'empty' ? ' on' : ''}">${t.status === 'empty' ? 'Boş' : 'Dolu'}</span></td>
                     <td>
-                        <button class="btn btn-delete" onclick="deleteTable(${t.id})">Sil</button>
+                        <button class="btn btn-danger" onclick="deleteTable(${t.id})">Sil</button>
                     </td>
                 </tr>
             `;
@@ -194,7 +194,7 @@
 
     async function addTable() {
         const num = parseInt(document.getElementById('new-table-num').value);
-        if (isNaN(num)) return alert("Lütfen geçerli bir masa numarası girin!");
+        if (isNaN(num)) return toast("Lütfen geçerli bir masa numarası girin!", 'bad');
 
         const res = await fetch('/api/admin/tables', {
             method: 'POST',
@@ -204,18 +204,18 @@
 
         if (res.ok) {
             document.getElementById('new-table-num').value = '';
-            alert("Masa eklendi!");
+            toast("Masa eklendi!", 'ok');
             fetchTables();
         } else {
             const err = await res.json();
-            alert(err.detail || "Masa eklenemedi!");
+            toast(err.detail || "Masa eklenemedi!", 'bad');
         }
     }
 
     async function deleteTable(id) {
-        if (confirm("Bu masayı silmek istediğinize emin misiniz?")) {
+        if (await ask({ title: 'Masa silinsin mi?', ok: 'Sil' })) {
             await fetch(`/api/admin/tables/${id}`, { method: 'DELETE' });
-            alert("Masa silindi!");
+            toast("Masa silindi!", 'ok');
             fetchTables();
         }
     }
@@ -230,18 +230,17 @@
         products.forEach(p => {
             tbody.innerHTML += `
                 <tr>
-                    <td>${p.id}</td>
-                    <td><input type="text" id="name-${p.id}" value="${p.name}"></td>
-                    <td><input type="number" id="price-${p.id}" value="${p.price}" step="0.01"></td>
-                    <td>
-                        <select id="status-${p.id}">
+                    <td data-label="Ürün"><input class="field" type="text" id="name-${p.id}" value="${esc(p.name)}"></td>
+                    <td data-label="Fiyat (TL)"><input class="field" type="number" id="price-${p.id}" value="${p.price}" step="0.01"></td>
+                    <td data-label="Menü durumu">
+                        <select class="field" id="status-${p.id}">
                             <option value="true" ${p.is_available ? 'selected' : ''}>Satışta (Aktif)</option>
                             <option value="false" ${!p.is_available ? 'selected' : ''}>Tükendi (Pasif)</option>
                         </select>
                     </td>
                     <td>
-                        <button class="btn btn-update" onclick="updateProduct(${p.id})">Güncelle</button>
-                        <button class="btn btn-delete" onclick="deleteProduct(${p.id})">Sil</button>
+                        <button class="btn btn-primary" onclick="updateProduct(${p.id})">Güncelle</button>
+                        <button class="btn btn-danger" onclick="deleteProduct(${p.id})">Sil</button>
                     </td>
                 </tr>
             `;
@@ -252,7 +251,7 @@
         const name = document.getElementById('new-name').value;
         const price = parseFloat(document.getElementById('new-price').value);
 
-        if (!name || isNaN(price)) return alert("Geçerli isim ve fiyat girin!");
+        if (!name || isNaN(price)) return toast("Geçerli isim ve fiyat girin!", 'bad');
 
         await fetch('/api/admin/products', {
             method: 'POST',
@@ -262,7 +261,7 @@
 
         document.getElementById('new-name').value = '';
         document.getElementById('new-price').value = '';
-        alert("Ürün eklendi!");
+        toast("Ürün eklendi!", 'ok');
         fetchAdminProducts();
     }
 
@@ -277,14 +276,14 @@
             body: JSON.stringify({ name, price, is_available: isAvailable })
         });
 
-        alert("Ürün güncellendi!");
+        toast("Ürün güncellendi!", 'ok');
         fetchAdminProducts();
     }
 
     async function deleteProduct(id) {
-        if (confirm("Bu ürünü silmek istediğinize emin misiniz?")) {
+        if (await ask({ title: 'Ürün silinsin mi?', ok: 'Sil' })) {
             await fetch(`/api/admin/products/${id}`, { method: 'DELETE' });
-            alert("Ürün silindi!");
+            toast("Ürün silindi!", 'ok');
             fetchAdminProducts();
         }
     }
@@ -297,11 +296,11 @@
         const username = sessionStorage.getItem('adminUser') || 'admin';
 
         if (!oldPassword || !newPassword || !newPasswordConfirm) {
-            return alert("Lütfen tüm alanları doldurun!");
+            return toast("Lütfen tüm alanları doldurun!", 'bad');
         }
 
         if (newPassword !== newPasswordConfirm) {
-            return alert("⚠️ Girdiğiniz yeni şifreler birbiriyle eşleşmiyor! Lütfen tekrar kontrol edin.");
+            return toast("⚠️ Girdiğiniz yeni şifreler birbiriyle eşleşmiyor! Lütfen tekrar kontrol edin.", 'bad');
         }
 
         const res = await fetch('/api/admin/change-password', {
@@ -311,14 +310,13 @@
         });
 
         if (res.ok) {
-            alert("Şifreniz başarıyla değiştirildi! Lütfen yeni şifrenizle tekrar giriş yapın.");
+            toast("Şifreniz başarıyla değiştirildi! Lütfen yeni şifrenizle tekrar giriş yapın.", 'ok');
             logout();
         } else {
             const err = await res.json();
-            alert(err.detail || "Şifre değiştirilemedi!");
+            toast(err.detail || "Şifre değiştirilemedi!", 'bad');
         }
     }
 </script>
-
 </body>
 </html>

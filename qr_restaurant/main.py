@@ -385,7 +385,7 @@ async def websocket_pos(websocket: WebSocket):
                 conn = get_db_connection()
                 cursor = conn.cursor()
                 cursor.execute("UPDATE tables SET status = 'empty' WHERE id = %s", (table_id,))
-                cursor.execute("UPDATE orders SET status = 'completed' WHERE table_id = %s AND status != 'completed'", (table_id,))
+                cursor.execute("UPDATE orders SET status = 'completed' WHERE table_id = %s AND status NOT IN ('completed', 'cancelled')", (table_id,))
                 conn.commit()
                 conn.close()
 

@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS products (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Siparişler
+-- Eski bir kurulumda status sütununda "ready" ve "cancelled" yoksa bir kez çalıştır:
+--   ALTER TABLE orders MODIFY status
+--     ENUM('pending', 'preparing', 'ready', 'delivered', 'completed', 'cancelled')
+--     NOT NULL DEFAULT 'pending';
 -- status akışı: pending -> preparing -> ready -> completed
 -- Reddedilen sipariş: cancelled
 CREATE TABLE IF NOT EXISTS orders (
