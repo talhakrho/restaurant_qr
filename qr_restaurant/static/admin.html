@@ -113,12 +113,22 @@
 
 <script src="/static/ui.js?v=2"></script>
 <script>
-    let activeAdminUser = 'admin';
-
     checkSession();
 
+    // Yönetim isteklerine oturum anahtarını ekler; oturum bittiyse girişe döner.
+    async function adminFetch(url, options = {}) {
+        const token = sessionStorage.getItem('adminToken');
+        const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
+        if (res.status === 401) {
+            endSession();
+            toast('Oturumun sona erdi, yeniden giriş yap', 'bad');
+            throw new Error('Oturum sona erdi');
+        }
+        return res;
+    }
+
     function checkSession() {
-        if (sessionStorage.getItem('adminLoggedIn') === 'true') {
+        if (sessionStorage.getItem('adminToken')) {
             document.getElementById('login-section').style.display = 'none';
             document.getElementById('admin-section').style.display = 'block';
             fetchAdminProducts();
@@ -152,9 +162,8 @@
         });
 
         if (res.ok) {
-            activeAdminUser = u;
-            sessionStorage.setItem('adminLoggedIn', 'true');
-            sessionStorage.setItem('adminUser', u);
+            sessionStorage.setItem('adminToken', (await res.json()).token);
+            document.getElementById('password').value = '';
             errorDiv.style.display = 'none';
             checkSession();
         } else {
@@ -167,14 +176,19 @@
     }
 
     function logout() {
-        sessionStorage.removeItem('adminLoggedIn');
-        sessionStorage.removeItem('adminUser');
+        const token = sessionStorage.getItem('adminToken');
+        fetch('/api/admin/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+        endSession();
+    }
+
+    function endSession() {
+        sessionStorage.removeItem('adminToken');
         checkSession();
     }
 
     // --- MASA İŞLEMLERİ ---
     async function fetchTables() {
-        const res = await fetch('/api/admin/tables');
+        const res = await adminFetch('/api/admin/tables');
         const tables = await res.json();
         const tbody = document.getElementById('table-list-body');
         tbody.innerHTML = '';
@@ -196,7 +210,7 @@
         const num = parseInt(document.getElementById('new-table-num').value);
         if (isNaN(num)) return toast("Lütfen geçerli bir masa numarası girin!", 'bad');
 
-        const res = await fetch('/api/admin/tables', {
+        const res = await adminFetch('/api/admin/tables', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ table_number: num })
@@ -214,7 +228,7 @@
 
     async function deleteTable(id) {
         if (await ask({ title: 'Masa silinsin mi?', ok: 'Sil' })) {
-            await fetch(`/api/admin/tables/${id}`, { method: 'DELETE' });
+            await adminFetch(`/api/admin/tables/${id}`, { method: 'DELETE' });
             toast("Masa silindi!", 'ok');
             fetchTables();
         }
@@ -222,7 +236,7 @@
 
     // --- ÜRÜN İŞLEMLERİ ---
     async function fetchAdminProducts() {
-        const res = await fetch('/api/admin/products');
+        const res = await adminFetch('/api/admin/products');
         const products = await res.json();
         const tbody = document.getElementById('product-table-body');
         tbody.innerHTML = '';
@@ -253,7 +267,7 @@
 
         if (!name || isNaN(price)) return toast("Geçerli isim ve fiyat girin!", 'bad');
 
-        await fetch('/api/admin/products', {
+        await adminFetch('/api/admin/products', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, price, is_available: true })
@@ -270,7 +284,7 @@
         const price = parseFloat(document.getElementById(`price-${id}`).value);
         const isAvailable = document.getElementById(`status-${id}`).value === 'true';
 
-        await fetch(`/api/admin/products/${id}`, {
+        await adminFetch(`/api/admin/products/${id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, price, is_available: isAvailable })
@@ -282,7 +296,7 @@
 
     async function deleteProduct(id) {
         if (await ask({ title: 'Ürün silinsin mi?', ok: 'Sil' })) {
-            await fetch(`/api/admin/products/${id}`, { method: 'DELETE' });
+            await adminFetch(`/api/admin/products/${id}`, { method: 'DELETE' });
             toast("Ürün silindi!", 'ok');
             fetchAdminProducts();
         }
@@ -293,7 +307,6 @@
         const oldPassword = document.getElementById('old-pwd').value;
         const newPassword = document.getElementById('new-pwd').value;
         const newPasswordConfirm = document.getElementById('new-pwd-confirm').value;
-        const username = sessionStorage.getItem('adminUser') || 'admin';
 
         if (!oldPassword || !newPassword || !newPasswordConfirm) {
             return toast("Lütfen tüm alanları doldurun!", 'bad');
@@ -303,10 +316,10 @@
             return toast("⚠️ Girdiğiniz yeni şifreler birbiriyle eşleşmiyor! Lütfen tekrar kontrol edin.", 'bad');
         }
 
-        const res = await fetch('/api/admin/change-password', {
+        const res = await adminFetch('/api/admin/change-password', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, old_password: oldPassword, new_password: newPassword })
+            body: JSON.stringify({ old_password: oldPassword, new_password: newPassword })
         });
 
         if (res.ok) {

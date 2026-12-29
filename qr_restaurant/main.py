@@ -1,9 +1,11 @@
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from database import get_db_connection
 import json
+import secrets
+import time
 
 app = FastAPI()
 
@@ -23,7 +25,6 @@ class AdminLogin(BaseModel):
     password: str
 
 class ChangePassword(BaseModel):
-    username: str
     old_password: str
     new_password: str
 
@@ -39,6 +40,27 @@ class ProductUpdate(BaseModel):
     name: str
     price: float
     is_available: bool
+
+
+# --- YÖNETİCİ OTURUMLARI ---
+# Oturumlar bellekte tutulur; sunucu yeniden başlayınca yeniden giriş gerekir.
+SESSION_SECONDS = 12 * 60 * 60
+admin_sessions: dict[str, tuple[str, float]] = {}  # token -> (kullanıcı adı, bitiş)
+
+def create_session(username: str) -> str:
+    now = time.monotonic()
+    for old in [t for t, (_, expires) in list(admin_sessions.items()) if expires <= now]:
+        admin_sessions.pop(old, None)
+    token = secrets.token_urlsafe(32)
+    admin_sessions[token] = (username, now + SESSION_SECONDS)
+    return token
+
+def require_admin(authorization: str = Header(default="")) -> str:
+    """Geçerli oturumun kullanıcı adını döner, yoksa 401 verir."""
+    username, expires = admin_sessions.get(authorization.removeprefix("Bearer "), ("", 0))
+    if not username or expires <= time.monotonic():
+        raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
+    return username
 
 
 # --- CANLI BAĞLANTI YÖNETİCİSİ ---
@@ -144,38 +166,42 @@ def admin_login(credentials: AdminLogin):
     conn.close()
     
     if user:
-        return {"status": "success", "message": "Giriş başarılı!"}
+        return {"status": "success", "message": "Giriş başarılı!", "token": create_session(user["username"])}
     
     # Veritabanında eşleşme yoksa kesinlikle engelle
     raise HTTPException(status_code=401, detail="Hatalı kullanıcı adı veya şifre!")
 
+@app.post("/api/admin/logout")
+def admin_logout(authorization: str = Header(default="")):
+    admin_sessions.pop(authorization.removeprefix("Bearer "), None)
+    return {"message": "Çıkış yapıldı!"}
+
 @app.post("/api/admin/change-password")
-def change_password(data: ChangePassword):
+def change_password(data: ChangePassword, username: str = Depends(require_admin)):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     
-    # 1. Kullanıcı adını veritabanında ara
-    cursor.execute("SELECT * FROM admins WHERE username = %s", (data.username,))
+    # 1. Oturum sahibini veritabanında ara
+    cursor.execute("SELECT * FROM admins WHERE username = %s", (username,))
     user = cursor.fetchone()
     
     # 2. Şifre doğrulama ve güncelleme
-    if user:
-        if user['password'] != data.old_password:
-            conn.close()
-            raise HTTPException(status_code=400, detail="Mevcut şifreniz hatalı!")
-        
-        cursor.execute("UPDATE admins SET password = %s WHERE username = %s", (data.new_password, data.username))
-    else:
-        # Tablo boşsa veya kullanıcı bulunamadıysa ilk kaydı oluştur
-        cursor.execute("INSERT INTO admins (username, password) VALUES (%s, %s)", (data.username, data.new_password))
-        
+    if not user or user['password'] != data.old_password:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Mevcut şifreniz hatalı!")
+
+    cursor.execute("UPDATE admins SET password = %s WHERE username = %s", (data.new_password, username))
     conn.commit()
     conn.close()
+
+    # 3. Bu kullanıcının açık oturumlarını kapat
+    for token in [t for t, (name, _) in list(admin_sessions.items()) if name == username]:
+        admin_sessions.pop(token, None)
     return {"message": "Şifre başarıyla değiştirildi!"}
 
 # --- MASA YÖNETİMİ ---
 
-@app.get("/api/admin/tables")
+@app.get("/api/admin/tables", dependencies=[Depends(require_admin)])
 def get_tables():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
@@ -184,7 +210,7 @@ def get_tables():
     conn.close()
     return tables
 
-@app.post("/api/admin/tables")
+@app.post("/api/admin/tables", dependencies=[Depends(require_admin)])
 def create_table(data: TableCreate):
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -197,7 +223,7 @@ def create_table(data: TableCreate):
     conn.close()
     return {"message": "Masa başarıyla eklendi!"}
 
-@app.delete("/api/admin/tables/{table_id}")
+@app.delete("/api/admin/tables/{table_id}", dependencies=[Depends(require_admin)])
 def delete_table(table_id: int):
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -208,7 +234,7 @@ def delete_table(table_id: int):
 
 # --- ÜRÜN YÖNETİMİ ---
 
-@app.get("/api/admin/products")
+@app.get("/api/admin/products", dependencies=[Depends(require_admin)])
 def get_all_products_admin():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
@@ -217,7 +243,7 @@ def get_all_products_admin():
     conn.close()
     return products
 
-@app.post("/api/admin/products")
+@app.post("/api/admin/products", dependencies=[Depends(require_admin)])
 def create_product(product: ProductCreate):
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -229,7 +255,7 @@ def create_product(product: ProductCreate):
     conn.close()
     return {"message": "Ürün başarıyla eklendi!"}
 
-@app.put("/api/admin/products/{product_id}")
+@app.put("/api/admin/products/{product_id}", dependencies=[Depends(require_admin)])
 def update_product(product_id: int, product: ProductUpdate):
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -241,7 +267,7 @@ def update_product(product_id: int, product: ProductUpdate):
     conn.close()
     return {"message": "Ürün güncellendi!"}
 
-@app.delete("/api/admin/products/{product_id}")
+@app.delete("/api/admin/products/{product_id}", dependencies=[Depends(require_admin)])
 def delete_product(product_id: int):
     conn = get_db_connection()
     cursor = conn.cursor()

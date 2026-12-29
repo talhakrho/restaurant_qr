@@ -41,6 +41,12 @@ mysql -u root -p < schema.sql
 
 2. **Veritabanı bilgilerini gir.** `qr_restaurant/database.py` içindeki `user`, `password` ve `database` değerlerini kendi MySQL bilgilerine göre düzenle.
 
+   İlk yönetici hesabını phpMyAdmin'de ya da MySQL'de kendin ekle:
+
+```sql
+INSERT INTO qr_restaurant.admins (username, password) VALUES ('kullanici_adin', 'sifren');
+```
+
 3. **Paketleri kur:**
 
 ```bash
@@ -79,4 +85,5 @@ Kök dizindeki `Server Açma.txt` dosyasına bak.
 ## Notlar
 
 - Bu bir demo/okul projesidir. Yönetici şifreleri veritabanında düz metin olarak tutulur; gerçek kullanımda değiştirilmelidir.
+- Yönetim API'si giriş ister. Oturum 12 saat sürer; sunucu yeniden başlayınca yeniden giriş yapılır. Mutfak ve kasa ekranlarında giriş yoktur.
 - CORS tüm kaynaklara açıktır; yalnızca yerel ağda kullanılmalıdır.
