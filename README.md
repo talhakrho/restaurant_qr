@@ -2,7 +2,7 @@
 
 QR kod ile restoran sipariş yönetimi uygulaması. Müşteri masadaki QR kodu okutur, menüyü telefonundan açar ve sipariş verir; sipariş anında mutfak ve kasa ekranına düşer.
 
-**Tanıtım ve canlı deneme:** [talhakrho.com.tr/projeler/restoran-qr](https://talhakrho.com.tr/projeler/restoran-qr/)
+**Proje sayfası ve canlı deneme:** [talhakrho.com.tr/projeler/restoran-qr](https://talhakrho.com.tr/projeler/restoran-qr/)
 
 ## Ne yapar?
 
