@@ -16,8 +16,8 @@
         .error-msg { display: none; color: var(--bad); font-weight: 600; }
         .wrap { max-width: 64rem; }
         .tabs { display: flex; gap: .3rem; padding: .3rem; margin-bottom: 1.25rem; border-radius: 14px; background: var(--soft); position: relative; isolation: isolate; }
-        .tabs::before { content: ""; position: absolute; z-index: -1; top: .3rem; bottom: .3rem; left: .3rem; width: calc((100% - 1.2rem) / 3); border-radius: 11px; background: var(--card); box-shadow: var(--shadow); transform: translateX(calc(var(--tab, 0) * (100% + .3rem))); transition: transform .45s var(--spring); }
-        .tab-btn { flex: 1 1 0; min-width: 0; transition: color .25s; min-height: 44px; padding: .4rem .9rem; border: 0; border-radius: 11px; background: transparent; color: var(--muted); font-weight: 600; white-space: nowrap; }
+        .tabs::before { content: ""; position: absolute; z-index: -1; top: .3rem; bottom: .3rem; left: .3rem; width: calc((100% - 1.5rem) / 4); border-radius: 11px; background: var(--card); box-shadow: var(--shadow); transform: translateX(calc(var(--tab, 0) * (100% + .3rem))); transition: transform .45s var(--spring); }
+        .tab-btn { flex: 1 1 0; min-width: 0; transition: color .25s; min-height: 44px; padding: .4rem .3rem; border: 0; border-radius: 11px; background: transparent; color: var(--muted); font-weight: 600; white-space: nowrap; }
         .tab-btn.active { color: var(--accent); }
         .tab-content { display: none; }
         .tab-content.active { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
@@ -62,6 +62,7 @@
         <nav class="tabs">
             <button class="tab-btn active" onclick="switchTab('products-tab', this)">Ürünler</button>
             <button class="tab-btn" onclick="switchTab('tables-tab', this)">Masalar</button>
+            <button class="tab-btn" onclick="switchTab('staff-tab', this)">Personel</button>
             <button class="tab-btn" onclick="switchTab('security-tab', this)">Şifre</button>
         </nav>
 
@@ -100,6 +101,25 @@
             </section>
         </div>
 
+        <div id="staff-tab" class="tab-content">
+            <section class="card">
+                <h2>Yeni personel</h2>
+                <div class="form-group">
+                    <input class="field" type="text" id="staff-name" placeholder="Kullanıcı adı" aria-label="Personel kullanıcı adı" autocomplete="off">
+                    <input class="field" type="password" id="staff-pwd" placeholder="Şifre (en az 6)" aria-label="Personel şifresi" autocomplete="new-password">
+                    <select class="field" id="staff-role" aria-label="Görev"><option value="kitchen">Mutfak</option><option value="pos">Kasa ve garson</option></select>
+                    <button class="btn btn-primary" onclick="addStaff()">Ekle</button>
+                </div>
+            </section>
+            <section class="card">
+                <h2>Personel</h2>
+                <table>
+                    <thead><tr><th>Kullanıcı adı</th><th>Görev</th><th></th></tr></thead>
+                    <tbody id="staff-list-body"><tr><td colspan="3">Yükleniyor...</td></tr></tbody>
+                </table>
+            </section>
+        </div>
+
         <div id="security-tab" class="tab-content">
             <section class="card">
                 <h2>Şifre değiştir</h2>
@@ -122,7 +142,7 @@
     async function adminFetch(url, options = {}) {
         const token = sessionStorage.getItem('adminToken');
         const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
-        if (res.status === 401) {
+        if (res.status === 401 || res.status === 403) {
             endSession();
             toast('Oturumun sona erdi, yeniden giriş yap', 'bad');
             throw new Error('Oturum sona erdi');
@@ -136,6 +156,7 @@
             document.getElementById('admin-section').style.display = 'block';
             fetchAdminProducts();
             fetchTables();
+            fetchStaff();
             // Satırlar yalnızca ilk açılışta sırayla belirsin, her güncellemede değil.
             setTimeout(() => document.getElementById('product-table-body').classList.remove('intro'), 2000);
         } else {
@@ -164,8 +185,9 @@
             body: JSON.stringify({ username: u, password: p })
         });
 
-        if (res.ok) {
-            sessionStorage.setItem('adminToken', (await res.json()).token);
+        const data = res.ok ? await res.json() : null;
+        if (data?.role === 'admin') {
+            sessionStorage.setItem('adminToken', data.token);
             document.getElementById('password').value = '';
             errorDiv.style.display = 'none';
             checkSession();
@@ -187,6 +209,42 @@
     function endSession() {
         sessionStorage.removeItem('adminToken');
         checkSession();
+    }
+
+    // --- PERSONEL İŞLEMLERİ ---
+    async function fetchStaff() {
+        const res = await adminFetch('/api/admin/staff');
+        const staff = await res.json();
+        document.getElementById('staff-list-body').innerHTML = staff.map(s => `
+            <tr>
+                <td data-label="Kullanıcı adı"><b>${esc(s.username)}</b></td>
+                <td data-label="Görev">${s.role === 'kitchen' ? 'Mutfak' : 'Kasa ve garson'}</td>
+                <td><button class="btn btn-danger" onclick="deleteStaff(${Number(s.id)})">Sil</button></td>
+            </tr>`).join('') || '<tr><td colspan="3">Henüz personel hesabı yok.</td></tr>';
+    }
+
+    async function addStaff() {
+        const username = document.getElementById('staff-name').value;
+        const password = document.getElementById('staff-pwd').value;
+        const role = document.getElementById('staff-role').value;
+        const res = await adminFetch('/api/admin/staff', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password, role })
+        });
+        if (!res.ok) return toast((await res.json()).detail || 'Personel eklenemedi!', 'bad');
+        document.getElementById('staff-name').value = '';
+        document.getElementById('staff-pwd').value = '';
+        toast('Personel eklendi!', 'ok');
+        fetchStaff();
+    }
+
+    async function deleteStaff(id) {
+        if (await ask({ title: 'Personel silinsin mi?', ok: 'Sil' })) {
+            await adminFetch(`/api/admin/staff/${id}`, { method: 'DELETE' });
+            toast('Personel silindi!', 'ok');
+            fetchStaff();
+        }
     }
 
     // --- MASA İŞLEMLERİ ---

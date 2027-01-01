@@ -11,7 +11,7 @@
     <style>
         .login { width: min(92vw, 23rem); margin: 14vh auto; padding: 1.6rem; display: grid; gap: .7rem; border-radius: 28px; }
         .login h1 { margin-bottom: .4rem; font-size: 1.8rem; }
-        .login[hidden] { display: none; }
+        .login[hidden], .login a[hidden] { display: none; }
         .login a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
         .login a.btn-line { color: inherit; }
         .error-msg { color: var(--bad); font-weight: 600; }
@@ -28,25 +28,33 @@
 
     <nav id="menu" class="card login" hidden>
         <h1>Hangi ekran?</h1>
-        <a class="btn btn-primary btn-block" href="/static/kitchen.html">Mutfak</a>
-        <a class="btn btn-primary btn-block" href="/static/pos.html">Kasa ve garson</a>
-        <a class="btn btn-line btn-block" href="/static/admin.html">Yönetim</a>
+        <a class="btn btn-primary btn-block" data-role="kitchen" href="/static/kitchen.html">Mutfak</a>
+        <a class="btn btn-primary btn-block" data-role="pos" href="/static/pos.html">Kasa ve garson</a>
+        <a class="btn btn-line btn-block" data-role="admin" href="/static/admin.html">Yönetim</a>
         <button class="btn btn-line btn-block" type="button" id="logout">Çıkış yap</button>
     </nav>
 
 <script>
-    const next = { kitchen: '/static/kitchen.html', pos: '/static/pos.html' }[new URLSearchParams(location.search).get('next')];
+    const wanted = new URLSearchParams(location.search).get('next');
+    const next = { kitchen: '/static/kitchen.html', pos: '/static/pos.html' }[wanted];
     const form = document.getElementById('login');
     const menu = document.getElementById('menu');
 
-    function show(loggedIn) {
-        form.hidden = loggedIn;
-        menu.hidden = !loggedIn;
+    // role boşsa giriş formu; doluysa yalnızca o rolün açabildiği ekranlar görünür.
+    function show(role) {
+        form.hidden = Boolean(role);
+        menu.hidden = !role;
+        menu.querySelectorAll('[data-role]').forEach(link => { link.hidden = role !== 'admin' && role !== link.dataset.role; });
     }
 
-    fetch('/api/staff/me').then(res => {
-        if (res.ok && next) location.replace(next);
-        else show(res.ok);
+    function enter(role) {
+        if (next && (role === 'admin' || role === wanted)) location.replace(next);
+        else show(role);
+    }
+
+    fetch('/api/staff/me').then(async res => {
+        if (res.ok) enter((await res.json()).role);
+        else show('');
     });
 
     form.addEventListener('submit', async event => {
@@ -63,16 +71,17 @@
             return;
         }
         // Yönetim ekranı aynı oturumu kullansın.
-        sessionStorage.setItem('adminToken', (await res.json()).token);
+        const { token, role } = await res.json();
+        if (role === 'admin') sessionStorage.setItem('adminToken', token);
+        else sessionStorage.removeItem('adminToken');
         form.password.value = '';
-        if (next) location.replace(next);
-        else show(true);
+        enter(role);
     });
 
     document.getElementById('logout').addEventListener('click', async () => {
         await fetch('/api/admin/logout', { method: 'POST' });
         sessionStorage.removeItem('adminToken');
-        show(false);
+        show('');
     });
 </script>
 </body>

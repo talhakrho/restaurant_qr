@@ -77,7 +77,9 @@ function toLogin(next) {
 
 async function requireStaff(next) {
     const res = await fetch('/api/staff/me');
-    if (res.status === 401) toLogin(next);
+    if (res.status === 401 || res.status === 403) return toLogin(next);
+    const { role } = await res.json();
+    if (role !== 'admin' && role !== next) toLogin(next);
 }
 
 function liveStatus(socket, el, next) {

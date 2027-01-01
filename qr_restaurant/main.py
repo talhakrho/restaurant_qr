@@ -29,6 +29,11 @@ class ChangePassword(BaseModel):
     old_password: str
     new_password: str
 
+class StaffCreate(BaseModel):
+    username: str
+    password: str
+    role: str
+
 class TableCreate(BaseModel):
     table_number: int
 
@@ -46,36 +51,56 @@ class ProductUpdate(BaseModel):
 # --- PERSONEL OTURUMLARI (yönetim, mutfak, kasa) ---
 # Oturumlar bellekte tutulur; sunucu yeniden başlayınca yeniden giriş gerekir.
 SESSION_SECONDS = 12 * 60 * 60
-admin_sessions: dict[str, tuple[str, float]] = {}  # token -> (kullanıcı adı, bitiş)
+admin_sessions: dict[str, tuple[str, str, float]] = {}  # token -> (kullanıcı adı, rol, bitiş)
+STAFF_ROLES = {"kitchen", "pos"}  # "admin" her ekranı açar
 
 SESSION_COOKIE = "oturum"
 
-def create_session(username: str) -> str:
+def create_session(username: str, role: str) -> str:
     now = time.monotonic()
-    for old in [t for t, (_, expires) in list(admin_sessions.items()) if expires <= now]:
+    for old in [t for t, (_, _, expires) in list(admin_sessions.items()) if expires <= now]:
         admin_sessions.pop(old, None)
     token = secrets.token_urlsafe(32)
-    admin_sessions[token] = (username, now + SESSION_SECONDS)
+    admin_sessions[token] = (username, role, now + SESSION_SECONDS)
     return token
 
 def session_user(token: str) -> str:
     """Oturum geçerliyse kullanıcı adını, değilse boş metni döner."""
-    username, expires = admin_sessions.get(token, ("", 0))
+    username, _, expires = admin_sessions.get(token, ("", "", 0))
     return username if expires > time.monotonic() else ""
 
-def require_admin(authorization: str = Header(default="")) -> str:
-    """Geçerli oturumun kullanıcı adını döner, yoksa 401 verir."""
-    username = session_user(authorization.removeprefix("Bearer "))
-    if not username:
-        raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
-    return username
+def session_role(token: str) -> str:
+    return admin_sessions[token][1] if session_user(token) else ""
 
-def require_staff(request: Request) -> str:
-    """Mutfak ve kasa ekranları için: oturum çerezi yeterli."""
-    username = session_user(request.cookies.get(SESSION_COOKIE, ""))
-    if not username:
+def close_sessions(username: str):
+    for token in [t for t, (name, _, _) in list(admin_sessions.items()) if name == username]:
+        admin_sessions.pop(token, None)
+
+def require_admin(authorization: str = Header(default="")) -> str:
+    """Yönetici oturumunun kullanıcı adını döner."""
+    token = authorization.removeprefix("Bearer ")
+    if not session_user(token):
         raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
-    return username
+    if session_role(token) != "admin":
+        raise HTTPException(status_code=403, detail="Bu işlem için yönetici hesabı gerekir.")
+    return session_user(token)
+
+def require_role(*roles: str):
+    """Mutfak ve kasa ekranları için: oturum çerezi ve uygun rol yeterli."""
+    def check(request: Request) -> str:
+        token = request.cookies.get(SESSION_COOKIE, "")
+        if not session_user(token):
+            raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
+        if session_role(token) not in ("admin", *roles):
+            raise HTTPException(status_code=403, detail="Bu ekran için yetkin yok.")
+        return session_user(token)
+    return check
+
+def ensure_role_column(cursor):
+    """Eski kurulumlarda admins tablosuna rol sütununu bir kez ekler."""
+    cursor.execute("SHOW COLUMNS FROM admins LIKE 'role'")
+    if not cursor.fetchall():
+        cursor.execute("ALTER TABLE admins ADD COLUMN role VARCHAR(10) NOT NULL DEFAULT 'admin'")
 
 
 # --- ŞİFRELER VE GİRİŞ DENEMELERİ ---
@@ -159,11 +184,11 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
-async def staff_token(websocket: WebSocket) -> str:
-    """Oturumu olmayan ya da başka siteden gelen bağlantıyı 4401 ile kapatır."""
+async def staff_token(websocket: WebSocket, role: str) -> str:
+    """Yetkisi olmayan ya da başka siteden gelen bağlantıyı 4401 ile kapatır."""
     token = websocket.cookies.get(SESSION_COOKIE, "")
     origin = websocket.headers.get("origin")
-    if session_user(token) and (not origin or urlsplit(origin).netloc == websocket.headers.get("host")):
+    if session_role(token) in ("admin", role) and (not origin or urlsplit(origin).netloc == websocket.headers.get("host")):
         manager.tokens[websocket] = token
         return token
     await websocket.accept()
@@ -199,7 +224,32 @@ def get_products():
     conn.close()
     return products
 
-@app.get("/api/pos/daily-report", dependencies=[Depends(require_staff)])
+@app.get("/api/staff/orders", dependencies=[Depends(require_role("kitchen", "pos"))])
+def get_open_orders():
+    """Henüz ödenmemiş siparişler: ekran yenilenince geri yüklenir."""
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute("""
+        SELECT o.id AS order_id, o.table_id, o.total_amount, o.status, o.estimated_time,
+               UNIX_TIMESTAMP(o.created_at) AS created, p.name, i.quantity, i.unit_price AS price
+        FROM orders o
+        JOIN order_items i ON i.order_id = o.id
+        JOIN products p ON p.id = i.product_id
+        WHERE o.status IN ('pending', 'preparing', 'ready')
+        ORDER BY o.id, i.id
+    """)
+    orders = {}
+    for row in cursor.fetchall():
+        order = orders.setdefault(row["order_id"], {
+            "order_id": row["order_id"], "table_id": row["table_id"], "status": row["status"],
+            "total_amount": float(row["total_amount"]), "estimated_time": row["estimated_time"],
+            "created": int(row["created"]), "items": [],
+        })
+        order["items"].append({"name": row["name"], "quantity": row["quantity"], "price": float(row["price"])})
+    conn.close()
+    return list(orders.values())
+
+@app.get("/api/pos/daily-report", dependencies=[Depends(require_role("pos"))])
 def get_daily_report():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
@@ -232,6 +282,7 @@ def admin_login(credentials: AdminLogin, request: Request, response: Response):
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    ensure_role_column(cursor)
     cursor.execute("SELECT * FROM admins WHERE username = %s", (credentials.username,))
     user = cursor.fetchone()
 
@@ -246,10 +297,10 @@ def admin_login(credentials: AdminLogin, request: Request, response: Response):
     conn.close()
     failed_logins.pop(client, None)
 
-    token = create_session(user["username"])
+    token = create_session(user["username"], user["role"])
     response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict",
                         secure=request.url.scheme == "https")
-    return {"status": "success", "message": "Giriş başarılı!", "token": token}
+    return {"status": "success", "message": "Giriş başarılı!", "token": token, "role": user["role"]}
 
 @app.post("/api/admin/logout")
 def admin_logout(request: Request, response: Response, authorization: str = Header(default="")):
@@ -259,8 +310,52 @@ def admin_logout(request: Request, response: Response, authorization: str = Head
     return {"message": "Çıkış yapıldı!"}
 
 @app.get("/api/staff/me")
-def staff_me(username: str = Depends(require_staff)):
-    return {"username": username}
+def staff_me(request: Request, username: str = Depends(require_role("kitchen", "pos"))):
+    return {"username": username, "role": session_role(request.cookies.get(SESSION_COOKIE, ""))}
+
+# --- PERSONEL HESAPLARI (yalnızca yönetici) ---
+
+@app.get("/api/admin/staff", dependencies=[Depends(require_admin)])
+def get_staff():
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    ensure_role_column(cursor)
+    cursor.execute("SELECT id, username, role FROM admins WHERE role <> 'admin' ORDER BY username")
+    staff = cursor.fetchall()
+    conn.close()
+    return staff
+
+@app.post("/api/admin/staff", dependencies=[Depends(require_admin)])
+def create_staff(data: StaffCreate):
+    username = data.username.strip()
+    if not 3 <= len(username) <= 50 or len(data.password) < 6 or data.role not in STAFF_ROLES:
+        raise HTTPException(status_code=400, detail="Kullanıcı adı en az 3, şifre en az 6 karakter olmalı.")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    ensure_role_column(cursor)
+    try:
+        cursor.execute("INSERT INTO admins (username, password, role) VALUES (%s, %s, %s)",
+                       (username, hash_password(data.password), data.role))
+        conn.commit()
+    except Exception:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Bu kullanıcı adı zaten var!")
+    conn.close()
+    return {"message": "Personel eklendi!"}
+
+@app.delete("/api/admin/staff/{staff_id}", dependencies=[Depends(require_admin)])
+def delete_staff(staff_id: int):
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    ensure_role_column(cursor)
+    cursor.execute("SELECT username FROM admins WHERE id = %s AND role <> 'admin'", (staff_id,))
+    user = cursor.fetchone()
+    if user:
+        cursor.execute("DELETE FROM admins WHERE id = %s", (staff_id,))
+        conn.commit()
+        close_sessions(user["username"])
+    conn.close()
+    return {"message": "Personel silindi!"}
 
 @app.post("/api/admin/change-password")
 def change_password(data: ChangePassword, username: str = Depends(require_admin)):
@@ -281,8 +376,7 @@ def change_password(data: ChangePassword, username: str = Depends(require_admin)
     conn.close()
 
     # 3. Bu kullanıcının açık oturumlarını kapat
-    for token in [t for t, (name, _) in list(admin_sessions.items()) if name == username]:
-        admin_sessions.pop(token, None)
+    close_sessions(username)
     return {"message": "Şifre başarıyla değiştirildi!"}
 
 # --- MASA YÖNETİMİ ---
@@ -417,7 +511,7 @@ async def websocket_customer(websocket: WebSocket, table_id: int):
 
 @app.websocket("/ws/kitchen")
 async def websocket_kitchen(websocket: WebSocket):
-    token = await staff_token(websocket)
+    token = await staff_token(websocket, "kitchen")
     if not token:
         return
     await manager.connect_kitchen(websocket)
@@ -493,7 +587,7 @@ async def websocket_kitchen(websocket: WebSocket):
 
 @app.websocket("/ws/pos")
 async def websocket_pos(websocket: WebSocket):
-    token = await staff_token(websocket)
+    token = await staff_token(websocket, "pos")
     if not token:
         return
     await manager.connect_pos(websocket)

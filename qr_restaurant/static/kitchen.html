@@ -54,19 +54,40 @@
         }
     };
 
+    // Sayfa yenilenince ya da bağlantı kurulunca bekleyen siparişler geri gelir.
+    ws.addEventListener('open', async () => {
+        const res = await fetch('/api/staff/orders');
+        if (!res.ok) return;
+        for (const order of await res.json()) {
+            if (order.status === 'ready') continue;
+            addOrderCard(order);
+            if (order.status === 'preparing') showCooking(Number(order.order_id));
+        }
+    });
+
+    function showCooking(orderId, minutes) {
+        document.getElementById(`time-section-${orderId}`).hidden = true;
+        document.getElementById(`btn-ready-${orderId}`).hidden = false;
+        if (!minutes) return;
+        const card = document.getElementById(`order-${orderId}`);
+        card.style.setProperty('--dur', `${minutes * 60}s`); // üst şerit bu sürede tükenir
+        card.classList.add('cooking');
+    }
+
     function addOrderCard(data) {
         const grid = document.getElementById('orders-grid');
         grid.querySelector('.empty')?.remove();
 
         const id = Number(data.order_id);
         const table = Number(data.table_id);
+        if (document.getElementById(`order-${id}`)) return;
         const card = document.createElement('article');
         card.className = 'card ticket';
         card.id = `order-${id}`;
-        card.dataset.since = Date.now();
+        card.dataset.since = data.created ? data.created * 1000 : Date.now();
         card.innerHTML = `
             <i class="burn" aria-hidden="true"></i>
-            <header><h2>Masa ${table}</h2><span class="age">şimdi</span></header>
+            <header><h2>Masa ${table}</h2><span class="age">${age(card)}</span></header>
             <ul class="lines">${data.items.map(i => `<li><b>${Number(i.quantity)}×</b> ${esc(i.name)}</li>`).join('')}</ul>
             <div id="time-section-${id}" class="time">
                 <p>Hazırlık süresi</p>
@@ -83,22 +104,20 @@
         grid.appendChild(card);
     }
 
+    function age(card) {
+        const minutes = Math.max(0, Math.floor((Date.now() - card.dataset.since) / 60000));
+        return minutes ? `${minutes} dk önce` : 'şimdi';
+    }
+
     setInterval(() => {
-        document.querySelectorAll('.ticket').forEach(card => {
-            const minutes = Math.floor((Date.now() - card.dataset.since) / 60000);
-            card.querySelector('.age').textContent = minutes ? `${minutes} dk önce` : 'şimdi';
-        });
+        document.querySelectorAll('.ticket').forEach(card => { card.querySelector('.age').textContent = age(card); });
     }, 15000);
 
     function setEstimatedTime(orderId, tableId, preset) {
         const minutes = preset || parseInt(document.getElementById(`time-input-${orderId}`).value);
         if (!minutes || minutes < 1) return toast('Süre gir', 'bad');
         ws.send(JSON.stringify({ action: 'set_estimated_time', order_id: orderId, table_id: tableId, minutes }));
-        document.getElementById(`time-section-${orderId}`).hidden = true;
-        document.getElementById(`btn-ready-${orderId}`).hidden = false;
-        const card = document.getElementById(`order-${orderId}`);
-        card.style.setProperty('--dur', `${minutes * 60}s`); // üst şerit bu sürede tükenir
-        card.classList.add('cooking');
+        showCooking(orderId, minutes);
     }
 
     function completeOrder(orderId, tableId) {

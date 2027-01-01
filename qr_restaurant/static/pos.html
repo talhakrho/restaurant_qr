@@ -73,6 +73,12 @@
 
     fetchDailyReport();
 
+    // Ödenmemiş siparişler sayfa yenilenince geri gelir.
+    ws.addEventListener('open', async () => {
+        const res = await fetch('/api/staff/orders');
+        if (res.ok) (await res.json()).forEach(handleNewOrder);
+    });
+
     ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.event === 'new_order') {
@@ -140,6 +146,7 @@
     function handleNewOrder(data) {
         const tableId = Number(data.table_id);
         const orderId = Number(data.order_id);
+        if (orderId in orderAmounts) return;
         getOrCreateTableCard(tableId);
         orderAmounts[orderId] = data.total_amount;
         setTotal(tableId, totals[tableId] + data.total_amount);
