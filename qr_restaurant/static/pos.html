@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Kasa &amp; Garson Paneli</title>
-    <link rel="stylesheet" href="/static/app.css?v=2">
+    <link rel="stylesheet" href="/static/app.css?v=3">
     <style>
         .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; }
         .stat { position: relative; isolation: isolate; overflow: hidden; border: 0; background: var(--night); color: #fff; }
@@ -36,7 +36,10 @@
 <body>
     <header class="topbar">
         <h1>Kasa ve garson</h1>
-        <span id="connection" class="pill">Bağlanıyor</span>
+        <div class="row">
+            <span id="connection" class="pill">Bağlanıyor</span>
+            <button id="logout" class="btn btn-line">Çıkış</button>
+        </div>
     </header>
     <main class="wrap">
         <div class="stats intro">
@@ -56,20 +59,19 @@
         </div>
     </main>
 
-<script src="/static/ui.js?v=2"></script>
+<script src="/static/ui.js?v=3"></script>
 <script>
-    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/pos`);
-    liveStatus(ws, document.getElementById('connection'));
+    const ws = openStaffScreen('pos', 'Kasa girişi');
     const totals = {};
     const orderAmounts = {}; // reddedilen siparişi tutardan düşmek için
 
-    fetchDailyReport();
+    if (ws) fetchDailyReport();
 
-    ws.onmessage = (event) => {
+    if (ws) ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.event === 'new_order') {
-            beep(523.25, 659.25);
+            if (Number(data.order_id) in orderAmounts) return;
+            if (!data.restored) beep(523.25, 659.25);
             handleNewOrder(data);
         } else if (data.event === 'order_rejected') {
             beep(523.25, 392);
@@ -85,7 +87,8 @@
 
     async function fetchDailyReport() {
         try {
-            const res = await fetch('/api/pos/daily-report');
+            const res = await fetch('/api/pos/daily-report', { headers: { Authorization: `Bearer ${localStorage.getItem('token-pos')}` } });
+            if (!res.ok) return;
             const data = await res.json();
             countTo(document.getElementById('daily-revenue'), data.total_revenue);
             countTo(document.getElementById('daily-orders-count'), data.total_orders_count, Math.round);

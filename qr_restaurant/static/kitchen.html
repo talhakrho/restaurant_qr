@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Mutfak Ekranı</title>
-    <link rel="stylesheet" href="/static/app.css?v=2">
+    <link rel="stylesheet" href="/static/app.css?v=3">
     <style>
         .ticket { position: relative; overflow: hidden; padding: 1.4rem 1.1rem 1.6rem; border-radius: var(--radius) var(--radius) 0 0; transform-origin: top; animation: print .7s var(--out) backwards, glow 2.2s ease-out; -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 16px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 16px 100%; }
         .ticket.leaving { animation: leave .28s ease-in forwards; }
@@ -27,22 +27,24 @@
 <body class="dark">
     <header class="topbar">
         <h1>Mutfak</h1>
-        <span id="connection" class="pill">Bağlanıyor</span>
+        <div class="row">
+            <span id="connection" class="pill">Bağlanıyor</span>
+            <button id="logout" class="btn btn-line">Çıkış</button>
+        </div>
     </header>
     <main class="wrap">
         <div id="orders-grid" class="grid"><p class="empty">Henüz yeni sipariş yok</p></div>
     </main>
 
-<script src="/static/ui.js?v=2"></script>
+<script src="/static/ui.js?v=3"></script>
 <script>
-    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/kitchen`);
-    liveStatus(ws, document.getElementById('connection'));
+    const ws = openStaffScreen('kitchen', 'Mutfak girişi');
 
-    ws.onmessage = (event) => {
+    if (ws) ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.event === 'new_order') {
-            beep(587.33, 880);
+            if (document.getElementById(`order-${Number(data.order_id)}`)) return;
+            if (!data.restored) beep(587.33, 880);
             addOrderCard(data);
         }
     };
@@ -56,7 +58,7 @@
         const card = document.createElement('article');
         card.className = 'card ticket';
         card.id = `order-${id}`;
-        card.dataset.since = Date.now();
+        card.dataset.since = Date.now() - (data.age || 0) * 1000;
         card.innerHTML = `
             <i class="burn" aria-hidden="true"></i>
             <header><h2>Masa ${table}</h2><span class="age">şimdi</span></header>
@@ -74,19 +76,26 @@
             <button id="btn-ready-${id}" class="btn btn-primary btn-block" onclick="completeOrder(${id}, ${table})" hidden>Sipariş hazır</button>
             <button class="btn btn-danger btn-block reject" onclick="rejectOrder(${id}, ${table})">Reddet</button>`;
         grid.appendChild(card);
+        if (data.status === 'preparing') showCooking(id, data.estimated_time);
+        updateAges();
     }
 
-    setInterval(() => {
+    function updateAges() {
         document.querySelectorAll('.ticket').forEach(card => {
             const minutes = Math.floor((Date.now() - card.dataset.since) / 60000);
             card.querySelector('.age').textContent = minutes ? `${minutes} dk önce` : 'şimdi';
         });
-    }, 15000);
+    }
+    setInterval(updateAges, 15000);
 
     function setEstimatedTime(orderId, tableId, preset) {
         const minutes = preset || parseInt(document.getElementById(`time-input-${orderId}`).value);
         if (!minutes || minutes < 1) return toast('Süre gir', 'bad');
         ws.send(JSON.stringify({ action: 'set_estimated_time', order_id: orderId, table_id: tableId, minutes }));
+        showCooking(orderId, minutes);
+    }
+
+    function showCooking(orderId, minutes) {
         document.getElementById(`time-section-${orderId}`).hidden = true;
         document.getElementById(`btn-ready-${orderId}`).hidden = false;
         const card = document.getElementById(`order-${orderId}`);

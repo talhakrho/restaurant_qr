@@ -18,7 +18,7 @@ Dört ekran aynı sunucu üzerinden gerçek zamanlı çalışır:
 - **Müşteri:** Menüyü açar, sipariş verir, garson çağırır, hesap ister, sipariş durumunu canlı görür.
 - **Mutfak:** Siparişi alır, tahmini süre girer, siparişi tamamlar veya reddeder.
 - **Kasa / Garson:** Siparişleri, masaları ve günlük raporu görür.
-- **Yönetim:** Masa ekler/siler, ürün ekler/günceller/siler, şifre değiştirir.
+- **Yönetim:** Masa ekler/siler, ürün ekler/günceller/siler, mutfak ve kasa hesabı açar, şifre değiştirir.
 
 `generate_qr.py`, her masa için müşteri adresine giden QR kodunu `static/qr_codes/` klasörüne PNG olarak üretir.
 
@@ -48,6 +48,8 @@ mysql -u root -p < schema.sql
 ```sql
 INSERT INTO qr_restaurant.admins (username, password) VALUES ('kullanici_adin', 'sifren');
 ```
+
+   Şifre ilk girişte veritabanında özetiyle (hash) değiştirilir. Mutfak ve kasa hesaplarını sonra yönetim ekranındaki **Personel** sekmesinden ekle.
 
 3. **Paketleri kur:**
 
@@ -86,6 +88,7 @@ Kök dizindeki `Server Açma.txt` dosyasına bak.
 
 ## Notlar
 
-- Bu bir demo/okul projesidir. Yönetici şifreleri veritabanında düz metin olarak tutulur; gerçek kullanımda değiştirilmelidir.
-- Yönetim API'si giriş ister. Oturum 12 saat sürer; sunucu yeniden başlayınca yeniden giriş yapılır. Mutfak ve kasa ekranlarında giriş yoktur.
+- Bu bir demo/okul projesidir.
+- Yönetim, mutfak ve kasa ekranları giriş ister; müşteri ekranı istemez. Yönetici hesabı her ekranı, personel hesabı yalnızca kendi ekranını açar.
+- Oturum son işlemden 12 saat sonra biter; sunucu yeniden başlayınca da yeniden giriş yapılır. 5 hatalı denemeden sonra giriş 5 dakika kilitlenir.
 - CORS tüm kaynaklara açıktır; yalnızca yerel ağda kullanılmalıdır.

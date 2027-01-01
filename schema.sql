@@ -10,11 +10,14 @@ CREATE DATABASE IF NOT EXISTS qr_restaurant
 
 USE qr_restaurant;
 
--- Yönetici hesapları (yönetim paneli girişi)
+-- Hesaplar. role: "admin" her ekranı, "kitchen" mutfağı, "pos" kasayı açar.
+-- Şifre düz metin eklenebilir; ilk girişte özetiyle (hash) değiştirilir.
+-- Eski kurulumda role sütunu yoksa yönetim paneli ilk açılışta kendisi ekler.
 CREATE TABLE IF NOT EXISTS admins (
   id INT AUTO_INCREMENT PRIMARY KEY,
   username VARCHAR(50) NOT NULL UNIQUE,
-  password VARCHAR(255) NOT NULL
+  password VARCHAR(255) NOT NULL,
+  role ENUM('admin', 'kitchen', 'pos') NOT NULL DEFAULT 'admin'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Masalar: status "empty" ya da "active"
