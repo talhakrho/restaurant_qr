@@ -70,7 +70,18 @@ function beep(first, second) {
     }
 }
 
-function liveStatus(socket, el) {
+// Mutfak ve kasa ekranları giriş ister; oturum yoksa giriş sayfasına gider.
+function toLogin(next) {
+    location.replace(`/static/staff.html?next=${next}`);
+}
+
+async function requireStaff(next) {
+    const res = await fetch('/api/staff/me');
+    if (res.status === 401) toLogin(next);
+}
+
+function liveStatus(socket, el, next) {
+    socket.addEventListener('close', e => { if (e.code === 4401) toLogin(next); });
     socket.addEventListener('open', () => { el.textContent = 'Canlı'; el.classList.add('on'); });
     socket.addEventListener('close', () => { el.textContent = 'Bağlantı koptu, sayfayı yenile'; el.classList.remove('on'); });
 }

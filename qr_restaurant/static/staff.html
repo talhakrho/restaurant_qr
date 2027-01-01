@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Restoran personel girişi</title>
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/icon-192.png">
+    <meta name="theme-color" content="#2b0f20">
+    <link rel="stylesheet" href="/static/app.css?v=2">
+    <style>
+        .login { width: min(92vw, 23rem); margin: 14vh auto; padding: 1.6rem; display: grid; gap: .7rem; border-radius: 28px; }
+        .login h1 { margin-bottom: .4rem; font-size: 1.8rem; }
+        .login[hidden] { display: none; }
+        .login a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+        .login a.btn-line { color: inherit; }
+        .error-msg { color: var(--bad); font-weight: 600; }
+    </style>
+</head>
+<body>
+    <form id="login" class="card login" hidden>
+        <h1>Personel girişi</h1>
+        <input class="field" type="text" id="username" placeholder="Kullanıcı adı" aria-label="Kullanıcı adı" autocomplete="username" required>
+        <input class="field" type="password" id="password" placeholder="Şifre" aria-label="Şifre" autocomplete="current-password" required>
+        <button class="btn btn-primary btn-block">Giriş yap</button>
+        <div id="error" class="error-msg" role="alert"></div>
+    </form>
+
+    <nav id="menu" class="card login" hidden>
+        <h1>Hangi ekran?</h1>
+        <a class="btn btn-primary btn-block" href="/static/kitchen.html">Mutfak</a>
+        <a class="btn btn-primary btn-block" href="/static/pos.html">Kasa ve garson</a>
+        <a class="btn btn-line btn-block" href="/static/admin.html">Yönetim</a>
+        <button class="btn btn-line btn-block" type="button" id="logout">Çıkış yap</button>
+    </nav>
+
+<script>
+    const next = { kitchen: '/static/kitchen.html', pos: '/static/pos.html' }[new URLSearchParams(location.search).get('next')];
+    const form = document.getElementById('login');
+    const menu = document.getElementById('menu');
+
+    function show(loggedIn) {
+        form.hidden = loggedIn;
+        menu.hidden = !loggedIn;
+    }
+
+    fetch('/api/staff/me').then(res => {
+        if (res.ok && next) location.replace(next);
+        else show(res.ok);
+    });
+
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const error = document.getElementById('error');
+        error.textContent = '';
+        const res = await fetch('/api/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: form.username.value, password: form.password.value })
+        });
+        if (!res.ok) {
+            error.textContent = (await res.json()).detail || 'Giriş yapılamadı.';
+            return;
+        }
+        // Yönetim ekranı aynı oturumu kullansın.
+        sessionStorage.setItem('adminToken', (await res.json()).token);
+        form.password.value = '';
+        if (next) location.replace(next);
+        else show(true);
+    });
+
+    document.getElementById('logout').addEventListener('click', async () => {
+        await fetch('/api/admin/logout', { method: 'POST' });
+        sessionStorage.removeItem('adminToken');
+        show(false);
+    });
+</script>
+</body>
+</html>

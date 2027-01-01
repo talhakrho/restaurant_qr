@@ -1,8 +1,11 @@
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from database import get_db_connection
+from urllib.parse import urlsplit
+import hashlib
+import hmac
 import json
 import secrets
 import time
@@ -11,13 +14,11 @@ app = FastAPI()
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Ekranlar aynı sunucudan açıldığı için CORS izni verilmez: oturum çerezini başka siteler kullanamasın.
+
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse("/static/staff.html")
 
 # --- MODEL TANIMLARI ---
 class AdminLogin(BaseModel):
@@ -42,10 +43,12 @@ class ProductUpdate(BaseModel):
     is_available: bool
 
 
-# --- YÖNETİCİ OTURUMLARI ---
+# --- PERSONEL OTURUMLARI (yönetim, mutfak, kasa) ---
 # Oturumlar bellekte tutulur; sunucu yeniden başlayınca yeniden giriş gerekir.
 SESSION_SECONDS = 12 * 60 * 60
 admin_sessions: dict[str, tuple[str, float]] = {}  # token -> (kullanıcı adı, bitiş)
+
+SESSION_COOKIE = "oturum"
 
 def create_session(username: str) -> str:
     now = time.monotonic()
@@ -55,12 +58,43 @@ def create_session(username: str) -> str:
     admin_sessions[token] = (username, now + SESSION_SECONDS)
     return token
 
+def session_user(token: str) -> str:
+    """Oturum geçerliyse kullanıcı adını, değilse boş metni döner."""
+    username, expires = admin_sessions.get(token, ("", 0))
+    return username if expires > time.monotonic() else ""
+
 def require_admin(authorization: str = Header(default="")) -> str:
     """Geçerli oturumun kullanıcı adını döner, yoksa 401 verir."""
-    username, expires = admin_sessions.get(authorization.removeprefix("Bearer "), ("", 0))
-    if not username or expires <= time.monotonic():
+    username = session_user(authorization.removeprefix("Bearer "))
+    if not username:
         raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
     return username
+
+def require_staff(request: Request) -> str:
+    """Mutfak ve kasa ekranları için: oturum çerezi yeterli."""
+    username = session_user(request.cookies.get(SESSION_COOKIE, ""))
+    if not username:
+        raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
+    return username
+
+
+# --- ŞİFRELER VE GİRİŞ DENEMELERİ ---
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"scrypt${salt.hex()}${digest.hex()}"
+
+def check_password(password: str, stored: str) -> bool:
+    if stored.startswith("scrypt$"):
+        _, salt, digest = stored.split("$")
+        found = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1)
+        return hmac.compare_digest(found.hex(), digest)
+    # Eski kayıtlar düz metin: ilk başarılı girişte şifrelenir.
+    return hmac.compare_digest(password.encode(), stored.encode())
+
+MAX_FAILS = 5
+FAIL_SECONDS = 5 * 60
+failed_logins: dict[str, list[float]] = {}  # istemci adresi -> başarısız deneme zamanları
 
 
 # --- CANLI BAĞLANTI YÖNETİCİSİ ---
@@ -69,6 +103,7 @@ class ConnectionManager:
         self.active_tables: dict[int, list[WebSocket]] = {}
         self.kitchen_connections: list[WebSocket] = []
         self.pos_connections: list[WebSocket] = []
+        self.tokens: dict[WebSocket, str] = {}  # personel bağlantısı -> oturum anahtarı
 
     async def connect_customer(self, websocket: WebSocket, table_id: int):
         await websocket.accept()
@@ -104,21 +139,53 @@ class ConnectionManager:
                 except Exception:
                     pass
 
-    async def broadcast_to_kitchen(self, message: dict):
-        for connection in list(self.kitchen_connections):
+    async def broadcast_to_staff(self, connections: list[WebSocket], message: dict):
+        for connection in list(connections):
             try:
-                await connection.send_text(json.dumps(message))
+                if session_user(self.tokens.get(connection, "")):
+                    await connection.send_text(json.dumps(message))
+                else:  # çıkış yapılmış ya da süre dolmuş
+                    connections.remove(connection)
+                    await connection.close(code=4401)
             except Exception:
                 pass
+
+    async def broadcast_to_kitchen(self, message: dict):
+        await self.broadcast_to_staff(self.kitchen_connections, message)
 
     async def broadcast_to_pos(self, message: dict):
-        for connection in list(self.pos_connections):
-            try:
-                await connection.send_text(json.dumps(message))
-            except Exception:
-                pass
+        await self.broadcast_to_staff(self.pos_connections, message)
 
 manager = ConnectionManager()
+
+
+async def staff_token(websocket: WebSocket) -> str:
+    """Oturumu olmayan ya da başka siteden gelen bağlantıyı 4401 ile kapatır."""
+    token = websocket.cookies.get(SESSION_COOKIE, "")
+    origin = websocket.headers.get("origin")
+    if session_user(token) and (not origin or urlsplit(origin).netloc == websocket.headers.get("host")):
+        manager.tokens[websocket] = token
+        return token
+    await websocket.accept()
+    await websocket.close(code=4401)
+    return ""
+
+
+def menu_items(cursor, wanted) -> list[dict]:
+    """Müşteriden yalnızca ürün numarası ve adet alınır; ad ve fiyat menüden okunur."""
+    items = []
+    for row in wanted if isinstance(wanted, list) else []:
+        try:
+            product_id, quantity = int(row["product_id"]), int(row["quantity"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not 1 <= quantity <= 50:
+            continue
+        cursor.execute("SELECT name, price FROM products WHERE id = %s AND is_available = TRUE", (product_id,))
+        product = cursor.fetchone()
+        if product:
+            items.append({"product_id": product_id, "name": product[0], "price": float(product[1]), "quantity": quantity})
+    return items
 
 
 # --- REST API ENDPOINT'LERİ ---
@@ -132,7 +199,7 @@ def get_products():
     conn.close()
     return products
 
-@app.get("/api/pos/daily-report")
+@app.get("/api/pos/daily-report", dependencies=[Depends(require_staff)])
 def get_daily_report():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
@@ -156,25 +223,44 @@ def get_daily_report():
 # --- ADMIN API'LERİ ---
 
 @app.post("/api/admin/login")
-def admin_login(credentials: AdminLogin):
+def admin_login(credentials: AdminLogin, request: Request, response: Response):
+    client = request.client.host if request.client else ""
+    now = time.monotonic()
+    fails = [at for at in failed_logins.get(client, []) if now - at < FAIL_SECONDS]
+    if len(fails) >= MAX_FAILS:
+        raise HTTPException(status_code=429, detail="Çok fazla hatalı deneme. Birkaç dakika sonra tekrar dene.")
+
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    
-    # Doğrudan veritabanındaki güncel şifre kontrol edilir
-    cursor.execute("SELECT * FROM admins WHERE username = %s AND password = %s", (credentials.username, credentials.password))
+    cursor.execute("SELECT * FROM admins WHERE username = %s", (credentials.username,))
     user = cursor.fetchone()
+
+    if not user or not check_password(credentials.password, user["password"]):
+        conn.close()
+        failed_logins[client] = fails + [now]
+        raise HTTPException(status_code=401, detail="Hatalı kullanıcı adı veya şifre!")
+
+    if not user["password"].startswith("scrypt$"):
+        cursor.execute("UPDATE admins SET password = %s WHERE username = %s", (hash_password(credentials.password), user["username"]))
+        conn.commit()
     conn.close()
-    
-    if user:
-        return {"status": "success", "message": "Giriş başarılı!", "token": create_session(user["username"])}
-    
-    # Veritabanında eşleşme yoksa kesinlikle engelle
-    raise HTTPException(status_code=401, detail="Hatalı kullanıcı adı veya şifre!")
+    failed_logins.pop(client, None)
+
+    token = create_session(user["username"])
+    response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https")
+    return {"status": "success", "message": "Giriş başarılı!", "token": token}
 
 @app.post("/api/admin/logout")
-def admin_logout(authorization: str = Header(default="")):
+def admin_logout(request: Request, response: Response, authorization: str = Header(default="")):
     admin_sessions.pop(authorization.removeprefix("Bearer "), None)
+    admin_sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
+    response.delete_cookie(SESSION_COOKIE)
     return {"message": "Çıkış yapıldı!"}
+
+@app.get("/api/staff/me")
+def staff_me(username: str = Depends(require_staff)):
+    return {"username": username}
 
 @app.post("/api/admin/change-password")
 def change_password(data: ChangePassword, username: str = Depends(require_admin)):
@@ -186,11 +272,11 @@ def change_password(data: ChangePassword, username: str = Depends(require_admin)
     user = cursor.fetchone()
     
     # 2. Şifre doğrulama ve güncelleme
-    if not user or user['password'] != data.old_password:
+    if not user or not check_password(data.old_password, user['password']):
         conn.close()
         raise HTTPException(status_code=400, detail="Mevcut şifreniz hatalı!")
 
-    cursor.execute("UPDATE admins SET password = %s WHERE username = %s", (data.new_password, username))
+    cursor.execute("UPDATE admins SET password = %s WHERE username = %s", (hash_password(data.new_password), username))
     conn.commit()
     conn.close()
 
@@ -289,10 +375,12 @@ async def websocket_customer(websocket: WebSocket, table_id: int):
             action = payload.get("action")
 
             if action == "new_order":
-                items = payload.get("items", [])
                 conn = get_db_connection()
                 cursor = conn.cursor()
-                
+                items = menu_items(cursor, payload.get("items", []))
+                if not items:
+                    conn.close()
+                    continue
                 total_amount = sum(item['price'] * item['quantity'] for item in items)
                 cursor.execute("INSERT INTO orders (table_id, total_amount) VALUES (%s, %s)", (table_id, total_amount))
                 order_id = cursor.lastrowid
@@ -329,10 +417,17 @@ async def websocket_customer(websocket: WebSocket, table_id: int):
 
 @app.websocket("/ws/kitchen")
 async def websocket_kitchen(websocket: WebSocket):
+    token = await staff_token(websocket)
+    if not token:
+        return
     await manager.connect_kitchen(websocket)
     try:
         while True:
             data = await websocket.receive_text()
+            if not session_user(token):
+                manager.disconnect_kitchen(websocket)
+                await websocket.close(code=4401)
+                return
             payload = json.loads(data)
             action = payload.get("action")
 
@@ -398,10 +493,17 @@ async def websocket_kitchen(websocket: WebSocket):
 
 @app.websocket("/ws/pos")
 async def websocket_pos(websocket: WebSocket):
+    token = await staff_token(websocket)
+    if not token:
+        return
     await manager.connect_pos(websocket)
     try:
         while True:
             data = await websocket.receive_text()
+            if not session_user(token):
+                manager.disconnect_pos(websocket)
+                await websocket.close(code=4401)
+                return
             payload = json.loads(data)
             action = payload.get("action")
 
