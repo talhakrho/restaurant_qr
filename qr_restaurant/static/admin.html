@@ -9,11 +9,6 @@
     <meta name="theme-color" content="#2b0f20">
     <link rel="stylesheet" href="/static/app.css?v=2">
     <style>
-        .login { width: min(92vw, 23rem); margin: 14vh auto; padding: 1.6rem; display: grid; gap: .7rem; border-radius: 28px; animation: bloom .6s var(--spring) backwards; }
-        .login h1 { margin-bottom: .4rem; font-size: 1.8rem; }
-        .login.wrong { animation: shake .45s; }
-        body:has(.login:not([style*="none"])) { min-height: 100vh; background: radial-gradient(60rem 40rem at 85% -10%, #a3123f, transparent), radial-gradient(45rem 35rem at 5% 110%, #7a4a12, transparent), var(--night); }
-        .error-msg { display: none; color: var(--bad); font-weight: 600; }
         .wrap { max-width: 64rem; }
         .tabs { display: flex; gap: .3rem; padding: .3rem; margin-bottom: 1.25rem; border-radius: 14px; background: var(--soft); position: relative; isolation: isolate; }
         .tabs::before { content: ""; position: absolute; z-index: -1; top: .3rem; bottom: .3rem; left: .3rem; width: calc((100% - 1.5rem) / 4); border-radius: 11px; background: var(--card); box-shadow: var(--shadow); transform: translateX(calc(var(--tab, 0) * (100% + .3rem))); transition: transform .45s var(--spring); }
@@ -44,14 +39,6 @@
     </style>
 </head>
 <body>
-
-<form id="login-section" class="card login" onsubmit="event.preventDefault(); login()">
-    <h1>Yönetici girişi</h1>
-    <input class="field" type="text" id="username" placeholder="Kullanıcı adı" aria-label="Kullanıcı adı" autocomplete="username">
-    <input class="field" type="password" id="password" placeholder="Şifre" aria-label="Şifre" autocomplete="current-password">
-    <button class="btn btn-primary btn-block">Giriş yap</button>
-    <div id="login-error" class="error-msg">Kullanıcı adı veya şifre hatalı.</div>
-</form>
 
 <div id="admin-section" style="display: none;">
     <header class="topbar">
@@ -144,7 +131,6 @@
         const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
         if (res.status === 401 || res.status === 403) {
             endSession();
-            toast('Oturumun sona erdi, yeniden giriş yap', 'bad');
             throw new Error('Oturum sona erdi');
         }
         return res;
@@ -152,7 +138,6 @@
 
     function checkSession() {
         if (sessionStorage.getItem('adminToken')) {
-            document.getElementById('login-section').style.display = 'none';
             document.getElementById('admin-section').style.display = 'block';
             fetchAdminProducts();
             fetchTables();
@@ -160,8 +145,7 @@
             // Satırlar yalnızca ilk açılışta sırayla belirsin, her güncellemede değil.
             setTimeout(() => document.getElementById('product-table-body').classList.remove('intro'), 2000);
         } else {
-            document.getElementById('login-section').style.display = '';
-            document.getElementById('admin-section').style.display = 'none';
+            location.replace('/static/staff.html?next=admin');
         }
     }
 
@@ -172,32 +156,6 @@
         document.getElementById(tabId).classList.add('active');
         btn.classList.add('active');
         btn.parentElement.style.setProperty('--tab', [...btn.parentElement.children].indexOf(btn));
-    }
-
-    async function login() {
-        const u = document.getElementById('username').value;
-        const p = document.getElementById('password').value;
-        const errorDiv = document.getElementById('login-error');
-
-        const res = await fetch('/api/admin/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: u, password: p })
-        });
-
-        const data = res.ok ? await res.json() : null;
-        if (data?.role === 'admin') {
-            sessionStorage.setItem('adminToken', data.token);
-            document.getElementById('password').value = '';
-            errorDiv.style.display = 'none';
-            checkSession();
-        } else {
-            errorDiv.style.display = 'block';
-            const form = document.getElementById('login-section');
-            form.classList.remove('wrong');
-            void form.offsetWidth; // animasyonu yeniden başlat
-            form.classList.add('wrong');
-        }
     }
 
     function logout() {

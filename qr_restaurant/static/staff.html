@@ -9,57 +9,104 @@
     <meta name="theme-color" content="#2b0f20">
     <link rel="stylesheet" href="/static/app.css?v=2">
     <style>
-        .login { width: min(92vw, 23rem); margin: 14vh auto; padding: 1.6rem; display: grid; gap: .7rem; border-radius: 28px; }
-        .login h1 { margin-bottom: .4rem; font-size: 1.8rem; }
-        .login[hidden], .login a[hidden] { display: none; }
-        .login a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
-        .login a.btn-line { color: inherit; }
+        body { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem 1rem; }
+        .chooser { width: min(100%, 52rem); display: grid; gap: 1.2rem; text-align: center; }
+        .chooser h1 { font-size: 1.9rem; }
+        .screens { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 1rem; }
+        .screen { display: grid; justify-items: center; gap: .5rem; padding: 2rem 1.2rem; border-radius: 28px; color: inherit; text-decoration: none; transition: transform .35s var(--spring), border-color .2s; }
+        .screen:hover { transform: translateY(-4px); border-color: var(--role); }
+        .screen b { font-size: 1.2rem; }
+        .icon { display: grid; place-items: center; width: 4rem; height: 4rem; border-radius: 20px; background: var(--role); color: #fff; }
+        .icon svg { width: 2.1rem; height: 2.1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        .chooser > .btn { justify-self: center; }
+
+        [data-screen="kitchen"] { --role: #c2410c; --night: #2a1206; --glow: #b45309; }
+        [data-screen="pos"] { --role: #3f6212; --night: #0f1f10; --glow: #4d7c0f; }
+        [data-screen="admin"] { --role: #b3123f; --night: #2b0f20; --glow: #a3123f; }
+
+        body.signin { background: radial-gradient(60rem 40rem at 85% -10%, var(--glow), transparent), var(--night); }
+        .login { width: min(100%, 23rem); padding: 1.8rem 1.6rem; display: grid; gap: .7rem; border-radius: 28px; text-align: center; animation: bloom .6s var(--spring) backwards; }
+        .login .icon { justify-self: center; }
+        .login h1 { font-size: 1.7rem; margin-bottom: .4rem; }
+        .login .btn-primary, .login .btn-primary:hover { background: var(--role); }
+        .login .field:focus { border-color: var(--role); box-shadow: 0 0 0 3px color-mix(in srgb, var(--role) 28%, transparent); }
+        .login a { color: var(--muted); font-weight: 600; text-decoration: none; padding: .4rem; }
         .error-msg { color: var(--bad); font-weight: 600; }
     </style>
 </head>
 <body>
+    <main id="chooser" class="chooser" hidden>
+        <h1>Hangi ekran?</h1>
+        <nav class="screens">
+            <a class="card screen" data-screen="kitchen" href="?next=kitchen">
+                <span class="icon"></span><b>Mutfak</b><span class="muted">Gelen siparişleri hazırla</span>
+            </a>
+            <a class="card screen" data-screen="pos" href="?next=pos">
+                <span class="icon"></span><b>Kasa ve garson</b><span class="muted">Masaları ve hesabı takip et</span>
+            </a>
+            <a class="card screen" data-screen="admin" href="?next=admin">
+                <span class="icon"></span><b>Yönetim</b><span class="muted">Menü, masa ve personel</span>
+            </a>
+        </nav>
+        <button class="btn btn-line" type="button" id="logout" hidden>Çıkış yap</button>
+    </main>
+
     <form id="login" class="card login" hidden>
-        <h1>Personel girişi</h1>
+        <span class="icon"></span>
+        <h1 id="title"></h1>
         <input class="field" type="text" id="username" placeholder="Kullanıcı adı" aria-label="Kullanıcı adı" autocomplete="username" required>
         <input class="field" type="password" id="password" placeholder="Şifre" aria-label="Şifre" autocomplete="current-password" required>
         <button class="btn btn-primary btn-block">Giriş yap</button>
         <div id="error" class="error-msg" role="alert"></div>
+        <a href="/static/staff.html">← Ekran seçimi</a>
     </form>
 
-    <nav id="menu" class="card login" hidden>
-        <h1>Hangi ekran?</h1>
-        <a class="btn btn-primary btn-block" data-role="kitchen" href="/static/kitchen.html">Mutfak</a>
-        <a class="btn btn-primary btn-block" data-role="pos" href="/static/pos.html">Kasa ve garson</a>
-        <a class="btn btn-line btn-block" data-role="admin" href="/static/admin.html">Yönetim</a>
-        <button class="btn btn-line btn-block" type="button" id="logout">Çıkış yap</button>
-    </nav>
-
 <script>
+    const SCREENS = {
+        kitchen: { url: '/static/kitchen.html', title: 'Mutfak girişi', icon: '<path d="M6 14a4 4 0 0 1 1-7.9 5 5 0 0 1 10 0A4 4 0 0 1 18 14v6H6z"/><path d="M6 17h12"/>' },
+        pos: { url: '/static/pos.html', title: 'Kasa girişi', icon: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>' },
+        admin: { url: '/static/admin.html', title: 'Yönetici girişi', icon: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>' },
+    };
     const wanted = new URLSearchParams(location.search).get('next');
-    const next = { kitchen: '/static/kitchen.html', pos: '/static/pos.html' }[wanted];
+    const screen = Object.hasOwn(SCREENS, wanted) ? SCREENS[wanted] : null;
     const form = document.getElementById('login');
-    const menu = document.getElementById('menu');
+    const chooser = document.getElementById('chooser');
+    const error = document.getElementById('error');
+    const draw = (el, name) => { el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${SCREENS[name].icon}</svg>`; };
+    const allowed = (role, name) => role === 'admin' || role === name;
 
-    // role boşsa giriş formu; doluysa yalnızca o rolün açabildiği ekranlar görünür.
-    function show(role) {
-        form.hidden = Boolean(role);
-        menu.hidden = !role;
-        menu.querySelectorAll('[data-role]').forEach(link => { link.hidden = role !== 'admin' && role !== link.dataset.role; });
+    chooser.querySelectorAll('[data-screen]').forEach(card => draw(card.querySelector('.icon'), card.dataset.screen));
+
+    // Yönetim ekranı çereze ek olarak bu sekmedeki oturum anahtarını da ister.
+    const ready = role => allowed(role, wanted) && (wanted !== 'admin' || sessionStorage.getItem('adminToken'));
+
+    // Giriş yapılmışsa yalnızca hesabın açabildiği ekranlar görünür.
+    function showChooser(role) {
+        chooser.hidden = false;
+        chooser.querySelectorAll('[data-screen]').forEach(card => { card.hidden = Boolean(role) && !allowed(role, card.dataset.screen); });
+        document.getElementById('logout').hidden = !role;
     }
 
-    function enter(role) {
-        if (next && (role === 'admin' || role === wanted)) location.replace(next);
-        else show(role);
+    function showLogin(role) {
+        form.dataset.screen = wanted;
+        document.body.dataset.screen = wanted;
+        document.body.classList.add('signin');
+        document.title = screen.title;
+        document.getElementById('title').textContent = screen.title;
+        draw(form.querySelector('.icon'), wanted);
+        if (role && !allowed(role, wanted)) error.textContent = 'Açık olan hesap bu ekrana giremiyor.';
+        form.hidden = false;
     }
 
     fetch('/api/staff/me').then(async res => {
-        if (res.ok) enter((await res.json()).role);
-        else show('');
+        const role = res.ok ? (await res.json()).role : '';
+        if (!screen) showChooser(role);
+        else if (ready(role)) location.replace(screen.url);
+        else showLogin(role);
     });
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        const error = document.getElementById('error');
         error.textContent = '';
         const res = await fetch('/api/admin/login', {
             method: 'POST',
@@ -72,16 +119,22 @@
         }
         // Yönetim ekranı aynı oturumu kullansın.
         const { token, role } = await res.json();
+        form.password.value = '';
+        if (!allowed(role, wanted)) {
+            await fetch('/api/admin/logout', { method: 'POST' });
+            sessionStorage.removeItem('adminToken');
+            error.textContent = 'Bu hesap bu ekrana giremiyor.';
+            return;
+        }
         if (role === 'admin') sessionStorage.setItem('adminToken', token);
         else sessionStorage.removeItem('adminToken');
-        form.password.value = '';
-        enter(role);
+        location.replace(screen.url);
     });
 
     document.getElementById('logout').addEventListener('click', async () => {
         await fetch('/api/admin/logout', { method: 'POST' });
         sessionStorage.removeItem('adminToken');
-        show('');
+        showChooser('');
     });
 </script>
 </body>
