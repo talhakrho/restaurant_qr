@@ -1,13 +1,14 @@
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from mysql.connector import IntegrityError
 from pydantic import BaseModel, Field
 from database import get_db_connection
-import asyncio
+from urllib.parse import urlsplit
 import hashlib
+import hmac
 import json
 import secrets
 import time
@@ -16,23 +17,20 @@ app = FastAPI()
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Ekranlar aynı sunucudan açıldığı için CORS izni verilmez: oturum çerezini başka siteler kullanamasın.
+
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse("/static/staff.html")
 
 # --- MODEL TANIMLARI ---
-class Login(BaseModel):
+class AdminLogin(BaseModel):
     username: str
     password: str
-    screen: Literal["admin", "kitchen", "pos"] = "admin"
 
 class ChangePassword(BaseModel):
     old_password: str
-    new_password: str = Field(min_length=8)
+    new_password: str
 
 class StaffCreate(BaseModel):
     username: str = Field(min_length=3, max_length=50)
@@ -53,79 +51,76 @@ class ProductUpdate(BaseModel):
     is_available: bool
 
 
-# --- ŞİFRELER ---
+# --- PERSONEL OTURUMLARI (yönetim, mutfak, kasa) ---
+# Oturumlar bellekte tutulur; sunucu yeniden başlayınca yeniden giriş gerekir.
+SESSION_SECONDS = 12 * 60 * 60
+admin_sessions: dict[str, tuple[str, str, float]] = {}  # token -> (kullanıcı adı, rol, bitiş)
+
+SESSION_COOKIE = "oturum"
+
+def create_session(username: str, role: str) -> str:
+    now = time.monotonic()
+    for old in [t for t, (_, _, expires) in list(admin_sessions.items()) if expires <= now]:
+        admin_sessions.pop(old, None)
+    token = secrets.token_urlsafe(32)
+    admin_sessions[token] = (username, role, now + SESSION_SECONDS)
+    return token
+
+def close_sessions(username: str):
+    for token in [t for t, (name, _, _) in list(admin_sessions.items()) if name == username]:
+        admin_sessions.pop(token, None)
+
+def session_info(token: str) -> tuple[str, str]:
+    """Geçerli oturumun kullanıcı adını ve rolünü, yoksa boş metinleri döner."""
+    username, role, expires = admin_sessions.get(token, ("", "", 0))
+    return (username, role) if expires > time.monotonic() else ("", "")
+
+def session_user(token: str, screen: str) -> str:
+    """Oturum bu ekranı açabiliyorsa kullanıcı adını döner. Yönetici her ekranı açabilir."""
+    username, role = session_info(token)
+    return username if role in (screen, "admin") else ""
+
+def require_admin(authorization: str = Header(default="")) -> str:
+    """Yönetici oturumunun kullanıcı adını döner, yoksa 401 verir."""
+    username = session_user(authorization.removeprefix("Bearer "), "admin")
+    if not username:
+        raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
+    return username
+
+def require_pos(request: Request) -> str:
+    """Kasa ekranı için: oturum çerezi yeterli."""
+    username = session_user(request.cookies.get(SESSION_COOKIE, ""), "pos")
+    if not username:
+        raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
+    return username
+
+
+# --- ŞİFRELER VE GİRİŞ DENEMELERİ ---
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
     return f"scrypt${salt.hex()}${digest.hex()}"
 
-def verify_password(password: str, stored: str) -> bool:
-    if not stored.startswith("scrypt$"):  # elle eklenmiş düz metin şifre
-        return secrets.compare_digest(password.encode(), stored.encode())
-    _, salt, digest = stored.split("$")
-    return secrets.compare_digest(hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex(), digest)
+def check_password(password: str, stored: str) -> bool:
+    if stored.startswith("scrypt$"):
+        _, salt, digest = stored.split("$")
+        found = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1)
+        return hmac.compare_digest(found.hex(), digest)
+    # Eski kayıtlar düz metin: ilk başarılı girişte şifrelenir.
+    return hmac.compare_digest(password.encode(), stored.encode())
 
-UNKNOWN_USER_HASH = hash_password(secrets.token_hex(16))  # olmayan kullanıcıda da aynı süre harcansın
-
-# Aynı cihazdan aynı hesaba art arda yanlış şifre denemeyi sınırlar.
-MAX_FAILED_LOGINS = 5
-LOCK_SECONDS = 5 * 60
-failed_logins: dict[tuple[str, str], list[float]] = {}  # (ip, kullanıcı adı) -> deneme zamanları
-
-def recent_failures(key: tuple[str, str]) -> list[float]:
-    limit = time.monotonic() - LOCK_SECONDS
-    for old in [k for k, times in list(failed_logins.items()) if times[-1] <= limit]:
-        failed_logins.pop(old, None)
-    return [t for t in failed_logins.get(key, []) if t > limit]
-
-
-# --- OTURUMLAR ---
-# Oturumlar bellekte tutulur; sunucu yeniden başlayınca yeniden giriş gerekir.
-# Son işlemden 12 saat sonra biter.
-SESSION_SECONDS = 12 * 60 * 60
-sessions: dict[str, tuple[str, str, float]] = {}  # token -> (kullanıcı adı, rol, bitiş)
-
-def create_session(username: str, role: str) -> str:
-    now = time.monotonic()
-    for old in [t for t, (_, _, expires) in list(sessions.items()) if expires <= now]:
-        sessions.pop(old, None)
-    token = secrets.token_urlsafe(32)
-    sessions[token] = (username, role, now + SESSION_SECONDS)
-    return token
-
-def close_sessions(username: str):
-    for token in [t for t, (name, _, _) in list(sessions.items()) if name == username]:
-        sessions.pop(token, None)
-
-def session_user(token: str, screen: str, extend: bool = False) -> str:
-    """Oturum bu ekranı açabiliyorsa kullanıcı adını, yoksa boş metin döner. Yönetici her ekranı açabilir."""
-    username, role, expires = sessions.get(token, ("", "", 0))
-    if expires <= time.monotonic() or role not in (screen, "admin"):
-        return ""
-    if extend:
-        sessions[token] = (username, role, time.monotonic() + SESSION_SECONDS)
-    return username
-
-def require_screen(screen: str):
-    def check(authorization: str = Header(default="")) -> str:
-        username = session_user(authorization.removeprefix("Bearer "), screen, extend=True)
-        if not username:
-            raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
-        return username
-    return check
-
-require_admin = require_screen("admin")
-require_pos = require_screen("pos")
+MAX_FAILS = 5
+FAIL_SECONDS = 5 * 60
+failed_logins: dict[str, list[float]] = {}  # istemci adresi -> başarısız deneme zamanları
 
 
 # --- CANLI BAĞLANTI YÖNETİCİSİ ---
-SESSION_ENDED = 4401  # ekran bu kodu görünce giriş formuna döner
-
 class ConnectionManager:
     def __init__(self):
         self.active_tables: dict[int, list[WebSocket]] = {}
-        # Mutfak ve kasa ekranları: bağlantı -> oturum anahtarı
-        self.staff: dict[str, dict[WebSocket, str]] = {"kitchen": {}, "pos": {}}
+        self.kitchen_connections: list[WebSocket] = []
+        self.pos_connections: list[WebSocket] = []
+        self.tokens: dict[WebSocket, str] = {}  # personel bağlantısı -> oturum anahtarı
 
     async def connect_customer(self, websocket: WebSocket, table_id: int):
         await websocket.accept()
@@ -133,26 +128,25 @@ class ConnectionManager:
             self.active_tables[table_id] = []
         self.active_tables[table_id].append(websocket)
 
-    async def connect_staff(self, websocket: WebSocket, screen: str) -> str:
-        """İlk mesajda oturum anahtarını bekler. Geçersizse bağlantıyı kapatır ve boş metin döner."""
+    async def connect_kitchen(self, websocket: WebSocket):
         await websocket.accept()
-        try:
-            first = json.loads(await asyncio.wait_for(websocket.receive_text(), 10))
-            token = str(first.get("token", ""))
-        except (asyncio.TimeoutError, ValueError, AttributeError):
-            token = ""
-        if not session_user(token, screen):
-            await websocket.close(code=SESSION_ENDED)
-            return ""
-        self.staff[screen][websocket] = token
-        return token
+        self.kitchen_connections.append(websocket)
+
+    async def connect_pos(self, websocket: WebSocket):
+        await websocket.accept()
+        self.pos_connections.append(websocket)
 
     def disconnect_customer(self, websocket: WebSocket, table_id: int):
         if table_id in self.active_tables and websocket in self.active_tables[table_id]:
             self.active_tables[table_id].remove(websocket)
 
-    def disconnect_staff(self, websocket: WebSocket, screen: str):
-        self.staff[screen].pop(websocket, None)
+    def disconnect_kitchen(self, websocket: WebSocket):
+        if websocket in self.kitchen_connections:
+            self.kitchen_connections.remove(websocket)
+
+    def disconnect_pos(self, websocket: WebSocket):
+        if websocket in self.pos_connections:
+            self.pos_connections.remove(websocket)
 
     async def broadcast_to_table(self, table_id: int, message: dict):
         if table_id in self.active_tables:
@@ -162,24 +156,53 @@ class ConnectionManager:
                 except Exception:
                     pass
 
-    async def broadcast_to_staff(self, screen: str, message: dict):
-        for connection, token in list(self.staff[screen].items()):
+    async def broadcast_to_staff(self, screen: str, connections: list[WebSocket], message: dict):
+        for connection in list(connections):
             try:
-                if session_user(token, screen):
+                if session_user(self.tokens.get(connection, ""), screen):
                     await connection.send_text(json.dumps(message))
                 else:  # çıkış yapılmış, hesap silinmiş ya da süre dolmuş
-                    self.disconnect_staff(connection, screen)
-                    await connection.close(code=SESSION_ENDED)
+                    connections.remove(connection)
+                    await connection.close(code=4401)
             except Exception:
                 pass
 
     async def broadcast_to_kitchen(self, message: dict):
-        await self.broadcast_to_staff("kitchen", message)
+        await self.broadcast_to_staff("kitchen", self.kitchen_connections, message)
 
     async def broadcast_to_pos(self, message: dict):
-        await self.broadcast_to_staff("pos", message)
+        await self.broadcast_to_staff("pos", self.pos_connections, message)
 
 manager = ConnectionManager()
+
+
+async def staff_token(websocket: WebSocket, screen: str) -> str:
+    """Bu ekrana oturumu olmayan ya da başka siteden gelen bağlantıyı 4401 ile kapatır."""
+    token = websocket.cookies.get(SESSION_COOKIE, "")
+    origin = websocket.headers.get("origin")
+    if session_user(token, screen) and (not origin or urlsplit(origin).netloc == websocket.headers.get("host")):
+        manager.tokens[websocket] = token
+        return token
+    await websocket.accept()
+    await websocket.close(code=4401)
+    return ""
+
+
+def menu_items(cursor, wanted) -> list[dict]:
+    """Müşteriden yalnızca ürün numarası ve adet alınır; ad ve fiyat menüden okunur."""
+    items = []
+    for row in wanted if isinstance(wanted, list) else []:
+        try:
+            product_id, quantity = int(row["product_id"]), int(row["quantity"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not 1 <= quantity <= 50:
+            continue
+        cursor.execute("SELECT name, price FROM products WHERE id = %s AND is_available = TRUE", (product_id,))
+        product = cursor.fetchone()
+        if product:
+            items.append({"product_id": product_id, "name": product[0], "price": float(product[1]), "quantity": quantity})
+    return items
 
 
 # --- REST API ENDPOINT'LERİ ---
@@ -214,57 +237,71 @@ def get_daily_report():
     }
 
 
-# --- GİRİŞ ---
+# --- ADMIN API'LERİ ---
 
-@app.post("/api/login")
-def login(credentials: Login, request: Request):
-    key = (request.client.host if request.client else "", credentials.username.lower())
-    failures = recent_failures(key)
-    if len(failures) >= MAX_FAILED_LOGINS:
-        raise HTTPException(status_code=429, detail="Çok fazla hatalı deneme. 5 dakika sonra yeniden dene.")
-    failed_logins[key] = failures + [time.monotonic()]  # doğru şifrede silinir
+@app.post("/api/admin/login")
+def admin_login(credentials: AdminLogin, request: Request, response: Response):
+    client = request.client.host if request.client else ""
+    now = time.monotonic()
+    fails = [at for at in failed_logins.get(client, []) if now - at < FAIL_SECONDS]
+    if len(fails) >= MAX_FAILS:
+        raise HTTPException(status_code=429, detail="Çok fazla hatalı deneme. Birkaç dakika sonra tekrar dene.")
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     cursor.execute("SELECT * FROM admins WHERE username = %s", (credentials.username,))
     user = cursor.fetchone()
-    valid = verify_password(credentials.password, user["password"] if user else UNKNOWN_USER_HASH)
-    if user and valid and not user["password"].startswith("scrypt$"):
-        # Düz metin şifreyi ilk girişte özetiyle değiştir
-        cursor.execute("UPDATE admins SET password = %s WHERE id = %s", (hash_password(credentials.password), user["id"]))
+
+    if not user or not check_password(credentials.password, user["password"]):
+        conn.close()
+        failed_logins[client] = fails + [now]
+        raise HTTPException(status_code=401, detail="Hatalı kullanıcı adı veya şifre!")
+
+    if not user["password"].startswith("scrypt$"):
+        cursor.execute("UPDATE admins SET password = %s WHERE username = %s", (hash_password(credentials.password), user["username"]))
         conn.commit()
     conn.close()
-
-    if not user or not valid:
-        raise HTTPException(status_code=401, detail="Kullanıcı adı veya şifre hatalı.")
-    failed_logins.pop(key, None)
+    failed_logins.pop(client, None)
 
     role = user.get("role", "admin")  # sütun henüz yoksa bütün hesaplar yöneticidir
-    if role not in (credentials.screen, "admin"):
-        raise HTTPException(status_code=403, detail="Bu hesap bu ekranı açamaz.")
-    return {"token": create_session(user["username"], role)}
+    token = create_session(user["username"], role)
+    response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https")
+    return {"status": "success", "message": "Giriş başarılı!", "token": token, "role": role}
 
-@app.post("/api/logout")
-def logout(authorization: str = Header(default="")):
-    sessions.pop(authorization.removeprefix("Bearer "), None)
+@app.post("/api/admin/logout")
+def admin_logout(request: Request, response: Response, authorization: str = Header(default="")):
+    admin_sessions.pop(authorization.removeprefix("Bearer "), None)
+    admin_sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
+    response.delete_cookie(SESSION_COOKIE)
     return {"message": "Çıkış yapıldı!"}
 
-
-# --- ADMIN API'LERİ ---
+@app.get("/api/staff/me")
+def staff_me(request: Request):
+    username, role = session_info(request.cookies.get(SESSION_COOKIE, ""))
+    if not username:
+        raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
+    return {"username": username, "role": role}
 
 @app.post("/api/admin/change-password")
 def change_password(data: ChangePassword, username: str = Depends(require_admin)):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    
+    # 1. Oturum sahibini veritabanında ara
     cursor.execute("SELECT * FROM admins WHERE username = %s", (username,))
     user = cursor.fetchone()
-    if not user or not verify_password(data.old_password, user["password"]):
+    
+    # 2. Şifre doğrulama ve güncelleme
+    if not user or not check_password(data.old_password, user['password']):
         conn.close()
         raise HTTPException(status_code=400, detail="Mevcut şifreniz hatalı!")
 
-    cursor.execute("UPDATE admins SET password = %s WHERE id = %s", (hash_password(data.new_password), user["id"]))
+    cursor.execute("UPDATE admins SET password = %s WHERE username = %s", (hash_password(data.new_password), username))
     conn.commit()
     conn.close()
+
+    # 3. Bu kullanıcının açık oturumlarını kapat
     close_sessions(username)
     return {"message": "Şifre başarıyla değiştirildi!"}
 
@@ -434,10 +471,12 @@ async def websocket_customer(websocket: WebSocket, table_id: int):
             action = payload.get("action")
 
             if action == "new_order":
-                items = payload.get("items", [])
                 conn = get_db_connection()
                 cursor = conn.cursor()
-                
+                items = menu_items(cursor, payload.get("items", []))
+                if not items:
+                    conn.close()
+                    continue
                 total_amount = sum(item['price'] * item['quantity'] for item in items)
                 cursor.execute("INSERT INTO orders (table_id, total_amount) VALUES (%s, %s)", (table_id, total_amount))
                 order_id = cursor.lastrowid
@@ -474,18 +513,19 @@ async def websocket_customer(websocket: WebSocket, table_id: int):
 
 @app.websocket("/ws/kitchen")
 async def websocket_kitchen(websocket: WebSocket):
+    token = await staff_token(websocket, "kitchen")
+    if not token:
+        return
+    await manager.connect_kitchen(websocket)
     try:
-        token = await manager.connect_staff(websocket, "kitchen")
-        if not token:
-            return
         for order in open_orders("pending", "preparing"):
             await websocket.send_text(json.dumps(order))
-
         while True:
             data = await websocket.receive_text()
-            if not session_user(token, "kitchen", extend=True):
-                await websocket.close(code=SESSION_ENDED)
-                break
+            if not session_user(token, "kitchen"):
+                manager.disconnect_kitchen(websocket)
+                await websocket.close(code=4401)
+                return
             payload = json.loads(data)
             action = payload.get("action")
 
@@ -546,25 +586,24 @@ async def websocket_kitchen(websocket: WebSocket):
                 })
 
     except WebSocketDisconnect:
-        pass
-    finally:
-        manager.disconnect_staff(websocket, "kitchen")
+        manager.disconnect_kitchen(websocket)
 
 
 @app.websocket("/ws/pos")
 async def websocket_pos(websocket: WebSocket):
+    token = await staff_token(websocket, "pos")
+    if not token:
+        return
+    await manager.connect_pos(websocket)
     try:
-        token = await manager.connect_staff(websocket, "pos")
-        if not token:
-            return
         for order in open_orders("pending", "preparing", "ready"):
             await websocket.send_text(json.dumps(order))
-
         while True:
             data = await websocket.receive_text()
-            if not session_user(token, "pos", extend=True):
-                await websocket.close(code=SESSION_ENDED)
-                break
+            if not session_user(token, "pos"):
+                manager.disconnect_pos(websocket)
+                await websocket.close(code=4401)
+                return
             payload = json.loads(data)
             action = payload.get("action")
 
@@ -580,6 +619,4 @@ async def websocket_pos(websocket: WebSocket):
 
                 await manager.broadcast_to_table(table_id, {"event": "table_closed"})
     except WebSocketDisconnect:
-        pass
-    finally:
-        manager.disconnect_staff(websocket, "pos")
+        manager.disconnect_pos(websocket)

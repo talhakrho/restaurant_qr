@@ -1,0 +1,14 @@
+{
+  "name": "Restoran Personel",
+  "short_name": "Restoran",
+  "lang": "tr",
+  "start_url": "/static/staff.html",
+  "scope": "/static/",
+  "display": "standalone",
+  "background_color": "#2b0f20",
+  "theme_color": "#2b0f20",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

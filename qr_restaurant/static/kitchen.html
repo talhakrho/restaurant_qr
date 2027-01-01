@@ -4,7 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Mutfak Ekranı</title>
-    <link rel="stylesheet" href="/static/app.css?v=3">
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/icon-192.png">
+    <meta name="theme-color" content="#2b0f20">
+    <link rel="stylesheet" href="/static/app.css?v=2">
     <style>
         .ticket { position: relative; overflow: hidden; padding: 1.4rem 1.1rem 1.6rem; border-radius: var(--radius) var(--radius) 0 0; transform-origin: top; animation: print .7s var(--out) backwards, glow 2.2s ease-out; -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 16px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 16px 100%; }
         .ticket.leaving { animation: leave .28s ease-in forwards; }
@@ -27,20 +30,23 @@
 <body class="dark">
     <header class="topbar">
         <h1>Mutfak</h1>
-        <div class="row">
+        <div class="row" style="align-items:center;flex:0 0 auto">
             <span id="connection" class="pill">Bağlanıyor</span>
-            <button id="logout" class="btn btn-line">Çıkış</button>
+            <a class="btn btn-line" href="/static/staff.html">Menü</a>
         </div>
     </header>
     <main class="wrap">
         <div id="orders-grid" class="grid"><p class="empty">Henüz yeni sipariş yok</p></div>
     </main>
 
-<script src="/static/ui.js?v=3"></script>
+<script src="/static/ui.js?v=4"></script>
 <script>
-    const ws = openStaffScreen('kitchen', 'Mutfak girişi');
+    requireStaff('kitchen');
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/kitchen`);
+    liveStatus(ws, document.getElementById('connection'), 'kitchen');
 
-    if (ws) ws.onmessage = (event) => {
+    ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.event === 'new_order') {
             if (document.getElementById(`order-${Number(data.order_id)}`)) return;

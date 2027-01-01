@@ -4,7 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Kasa &amp; Garson Paneli</title>
-    <link rel="stylesheet" href="/static/app.css?v=3">
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/icon-192.png">
+    <meta name="theme-color" content="#2b0f20">
+    <link rel="stylesheet" href="/static/app.css?v=2">
     <style>
         .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; }
         .stat { position: relative; isolation: isolate; overflow: hidden; border: 0; background: var(--night); color: #fff; }
@@ -36,9 +39,9 @@
 <body>
     <header class="topbar">
         <h1>Kasa ve garson</h1>
-        <div class="row">
+        <div class="row" style="align-items:center;flex:0 0 auto">
             <span id="connection" class="pill">Bağlanıyor</span>
-            <button id="logout" class="btn btn-line">Çıkış</button>
+            <a class="btn btn-line" href="/static/staff.html">Menü</a>
         </div>
     </header>
     <main class="wrap">
@@ -59,15 +62,18 @@
         </div>
     </main>
 
-<script src="/static/ui.js?v=3"></script>
+<script src="/static/ui.js?v=4"></script>
 <script>
-    const ws = openStaffScreen('pos', 'Kasa girişi');
+    requireStaff('pos');
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/pos`);
+    liveStatus(ws, document.getElementById('connection'), 'pos');
     const totals = {};
     const orderAmounts = {}; // reddedilen siparişi tutardan düşmek için
 
-    if (ws) fetchDailyReport();
+    fetchDailyReport();
 
-    if (ws) ws.onmessage = (event) => {
+    ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.event === 'new_order') {
             if (Number(data.order_id) in orderAmounts) return;
@@ -87,7 +93,7 @@
 
     async function fetchDailyReport() {
         try {
-            const res = await fetch('/api/pos/daily-report', { headers: { Authorization: `Bearer ${localStorage.getItem('token-pos')}` } });
+            const res = await fetch('/api/pos/daily-report');
             if (!res.ok) return;
             const data = await res.json();
             countTo(document.getElementById('daily-revenue'), data.total_revenue);

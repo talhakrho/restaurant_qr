@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Restoran personel girişi</title>
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/icon-192.png">
+    <meta name="theme-color" content="#2b0f20">
+    <link rel="stylesheet" href="/static/app.css?v=2">
+    <style>
+        .login { width: min(92vw, 23rem); margin: 14vh auto; padding: 1.6rem; display: grid; gap: .7rem; border-radius: 28px; }
+        .login h1 { margin-bottom: .4rem; font-size: 1.8rem; }
+        .login[hidden] { display: none; }
+        .login a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+        .login a.btn-line { color: inherit; }
+        .error-msg { color: var(--bad); font-weight: 600; }
+    </style>
+</head>
+<body>
+    <form id="login" class="card login" hidden>
+        <h1>Personel girişi</h1>
+        <input class="field" type="text" id="username" placeholder="Kullanıcı adı" aria-label="Kullanıcı adı" autocomplete="username" required>
+        <input class="field" type="password" id="password" placeholder="Şifre" aria-label="Şifre" autocomplete="current-password" required>
+        <button class="btn btn-primary btn-block">Giriş yap</button>
+        <div id="error" class="error-msg" role="alert"></div>
+    </form>
+
+    <nav id="menu" class="card login" hidden>
+        <h1>Hangi ekran?</h1>
+        <a class="btn btn-primary btn-block" data-screen="kitchen" href="/static/kitchen.html">Mutfak</a>
+        <a class="btn btn-primary btn-block" data-screen="pos" href="/static/pos.html">Kasa ve garson</a>
+        <a class="btn btn-line btn-block" data-screen="admin" href="/static/admin.html">Yönetim</a>
+        <div id="denied" class="error-msg" role="alert" hidden>Bu hesap istediğin ekranı açamaz.</div>
+        <button class="btn btn-line btn-block" type="button" id="logout">Çıkış yap</button>
+    </nav>
+
+<script>
+    const wanted = new URLSearchParams(location.search).get('next');
+    const next = { kitchen: '/static/kitchen.html', pos: '/static/pos.html' }[wanted];
+    const form = document.getElementById('login');
+    const menu = document.getElementById('menu');
+
+    const canOpen = (role, screen) => role === 'admin' || role === screen;
+
+    function showLogin() {
+        form.hidden = false;
+        menu.hidden = true;
+    }
+
+    // İstenen ekrana gider; ekran istenmemişse ya da hesap açamıyorsa menüyü gösterir.
+    function enter(role) {
+        if (next && canOpen(role, wanted)) return location.replace(next);
+        document.querySelectorAll('[data-screen]').forEach(link => { link.hidden = !canOpen(role, link.dataset.screen); });
+        document.getElementById('denied').hidden = !next;
+        form.hidden = true;
+        menu.hidden = false;
+    }
+
+    fetch('/api/staff/me').then(async res => res.ok ? enter((await res.json()).role) : showLogin());
+
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const error = document.getElementById('error');
+        error.textContent = '';
+        const res = await fetch('/api/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: form.username.value, password: form.password.value })
+        });
+        if (!res.ok) {
+            error.textContent = (await res.json()).detail || 'Giriş yapılamadı.';
+            return;
+        }
+        const { token, role } = await res.json();
+        // Yönetim ekranı aynı oturumu kullansın.
+        if (role === 'admin') sessionStorage.setItem('adminToken', token);
+        form.password.value = '';
+        enter(role);
+    });
+
+    document.getElementById('logout').addEventListener('click', async () => {
+        await fetch('/api/admin/logout', { method: 'POST' });
+        sessionStorage.removeItem('adminToken');
+        showLogin();
+    });
+</script>
+</body>
+</html>

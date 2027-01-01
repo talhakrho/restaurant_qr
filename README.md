@@ -11,6 +11,7 @@ Dört ekran aynı sunucu üzerinden gerçek zamanlı çalışır:
 | Ekran | Adres |
 | --- | --- |
 | Müşteri | `http://localhost:8000/static/customer.html?table=1` |
+| Personel girişi | `http://localhost:8000/static/staff.html` |
 | Mutfak | `http://localhost:8000/static/kitchen.html` |
 | Kasa / Garson | `http://localhost:8000/static/pos.html` |
 | Yönetim | `http://localhost:8000/static/admin.html` |
@@ -49,8 +50,6 @@ mysql -u root -p < schema.sql
 INSERT INTO qr_restaurant.admins (username, password) VALUES ('kullanici_adin', 'sifren');
 ```
 
-   Şifre ilk girişte veritabanında özetiyle (hash) değiştirilir. Mutfak ve kasa hesaplarını sonra yönetim ekranındaki **Personel** sekmesinden ekle.
-
 3. **Paketleri kur:**
 
 ```bash
@@ -88,7 +87,8 @@ Kök dizindeki `Server Açma.txt` dosyasına bak.
 
 ## Notlar
 
-- Bu bir demo/okul projesidir.
-- Yönetim, mutfak ve kasa ekranları giriş ister; müşteri ekranı istemez. Yönetici hesabı her ekranı, personel hesabı yalnızca kendi ekranını açar.
-- Oturum son işlemden 12 saat sonra biter; sunucu yeniden başlayınca da yeniden giriş yapılır. 5 hatalı denemeden sonra giriş 5 dakika kilitlenir.
+- Mutfak, kasa ve yönetim ekranları giriş ister; hesaplar `admins` tablosundadır. Yönetici her ekranı açar; yönetimdeki **Personel** sekmesinden eklenen hesap yalnızca mutfağı ya da yalnızca kasayı açar. Oturum 12 saat sürer; sunucu yeniden başlayınca yeniden giriş yapılır.
+- Mutfak ve kasa ekranı yeniden açılınca son 24 saatin açık siparişleri geri gelir.
+- Şifreler ilk başarılı girişte şifrelenerek (scrypt) saklanır. Art arda 5 hatalı denemeden sonra giriş 5 dakika kapanır.
+- Personel ekranları telefona ya da bilgisayara uygulama olarak eklenebilir (tarayıcı menüsünden "Uygulamayı yükle" / "Ana ekrana ekle"). Bunun için sunucunun HTTPS ile yayınlanması (ya da `localhost`) gerekir.
 - CORS tüm kaynaklara açıktır; yalnızca yerel ağda kullanılmalıdır.

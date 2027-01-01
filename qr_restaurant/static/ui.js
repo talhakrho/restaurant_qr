@@ -70,82 +70,18 @@ function beep(first, second) {
     }
 }
 
-// --- GİRİŞ ---
-// Sunucudan oturum anahtarı ister. Olmazsa sebebini form içinde gösterir ve null döner.
-async function requestLogin(screen, form) {
-    const error = form.querySelector('.error-msg');
-    let problem = 'Sunucuya ulaşılamadı.';
-    try {
-        const res = await fetch('/api/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: form.username.value.trim(), password: form.password.value, screen })
-        });
-        const data = await res.json();
-        if (res.ok) {
-            form.password.value = '';
-            error.style.display = 'none';
-            return data.token;
-        }
-        problem = data.detail;
-    } catch (e) {
-        console.error('Giriş yapılamadı:', e);
-    }
-    error.textContent = problem;
-    error.style.display = 'block';
-    form.classList.remove('wrong');
-    void form.offsetWidth; // animasyonu yeniden başlat
-    form.classList.add('wrong');
-    return null;
+// Mutfak ve kasa ekranları giriş ister; oturum yoksa giriş sayfasına gider.
+function toLogin(next) {
+    location.replace(`/static/staff.html?next=${next}`);
 }
 
-// Mutfak ve kasa: oturum varsa canlı bağlantıyı açıp döner, yoksa giriş formunu gösterip null döner.
-function openStaffScreen(screen, title) {
-    const key = `token-${screen}`;
-    const token = localStorage.getItem(key);
-    const sections = document.querySelectorAll('.topbar, main');
-
-    if (!token) {
-        sections.forEach(el => { el.hidden = true; });
-        const ended = sessionStorage.getItem('session-ended');
-        sessionStorage.removeItem('session-ended');
-        document.body.insertAdjacentHTML('afterbegin', `
-            <form class="card login">
-                <h1>${esc(title)}</h1>
-                <input class="field" name="username" placeholder="Kullanıcı adı" aria-label="Kullanıcı adı" autocomplete="username" autocapitalize="none" required>
-                <input class="field" type="password" name="password" placeholder="Şifre" aria-label="Şifre" autocomplete="current-password" required>
-                <button class="btn btn-primary btn-block">Giriş yap</button>
-                <div class="error-msg" role="alert"${ended ? ' style="display:block"' : ''}>${ended ? 'Oturumun sona erdi, yeniden giriş yap.' : ''}</div>
-            </form>`);
-        const form = document.querySelector('.login');
-        form.addEventListener('submit', async event => {
-            event.preventDefault();
-            const fresh = await requestLogin(screen, form);
-            if (!fresh) return;
-            localStorage.setItem(key, fresh);
-            location.reload();
-        });
-        return null;
-    }
-
-    const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/${screen}`);
-    liveStatus(socket, document.getElementById('connection'));
-    socket.addEventListener('open', () => socket.send(JSON.stringify({ token })));
-    socket.addEventListener('close', event => {
-        if (event.code !== 4401) return; // 4401: oturum geçersiz
-        localStorage.removeItem(key);
-        sessionStorage.setItem('session-ended', '1');
-        location.reload();
-    });
-    document.getElementById('logout').addEventListener('click', async () => {
-        await fetch('/api/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
-        localStorage.removeItem(key);
-        location.reload();
-    });
-    return socket;
+async function requireStaff(next) {
+    const res = await fetch('/api/staff/me');
+    if (res.status === 401 || (res.ok && ![next, 'admin'].includes((await res.json()).role))) toLogin(next);
 }
 
-function liveStatus(socket, el) {
+function liveStatus(socket, el, next) {
+    socket.addEventListener('close', e => { if (e.code === 4401) toLogin(next); });
     socket.addEventListener('open', () => { el.textContent = 'Canlı'; el.classList.add('on'); });
     socket.addEventListener('close', () => { el.textContent = 'Bağlantı koptu, sayfayı yenile'; el.classList.remove('on'); });
 }
