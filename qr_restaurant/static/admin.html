@@ -160,7 +160,7 @@
 
     function logout() {
         const token = sessionStorage.getItem('adminToken');
-        fetch('/api/admin/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+        fetch('/api/admin/logout?screen=admin', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
         endSession();
     }
 

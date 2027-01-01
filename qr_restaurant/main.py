@@ -24,6 +24,7 @@ def home():
 class AdminLogin(BaseModel):
     username: str
     password: str
+    screen: str = ""  # hangi ekranın girişinden geliyor
 
 class ChangePassword(BaseModel):
     old_password: str
@@ -52,7 +53,7 @@ class ProductUpdate(BaseModel):
 # Oturumlar bellekte tutulur; sunucu yeniden başlayınca yeniden giriş gerekir.
 SESSION_SECONDS = 12 * 60 * 60
 admin_sessions: dict[str, tuple[str, str, float]] = {}  # token -> (kullanıcı adı, rol, bitiş)
-STAFF_ROLES = {"kitchen", "pos"}  # "admin" her ekranı açar
+STAFF_ROLES = {"kitchen", "pos"}  # her ekranı yalnızca kendi rolündeki hesap açar
 
 SESSION_COOKIE = "oturum"
 
@@ -85,15 +86,22 @@ def require_admin(authorization: str = Header(default="")) -> str:
         raise HTTPException(status_code=403, detail="Bu işlem için yönetici hesabı gerekir.")
     return session_user(token)
 
+def cookie_name(role: str) -> str:
+    """Her ekranın çerezi ayrı: aynı tarayıcıda üçü birden açık kalabilir."""
+    return f"{SESSION_COOKIE}_{role}"
+
+def screen_user(cookies, role: str) -> str:
+    """Bu ekranın çerezindeki oturum geçerliyse kullanıcı adı."""
+    token = cookies.get(cookie_name(role), "")
+    return session_user(token) if session_role(token) == role else ""
+
 def require_role(*roles: str):
-    """Mutfak ve kasa ekranları için: oturum çerezi ve uygun rol yeterli."""
+    """Mutfak ve kasa ekranları için: o ekranın hesabıyla açılmış oturum gerekir."""
     def check(request: Request) -> str:
-        token = request.cookies.get(SESSION_COOKIE, "")
-        if not session_user(token):
-            raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
-        if session_role(token) not in ("admin", *roles):
-            raise HTTPException(status_code=403, detail="Bu ekran için yetkin yok.")
-        return session_user(token)
+        for role in roles:
+            if username := screen_user(request.cookies, role):
+                return username
+        raise HTTPException(status_code=401, detail="Lütfen giriş yapın!")
     return check
 
 def ensure_role_column(cursor):
@@ -186,9 +194,9 @@ manager = ConnectionManager()
 
 async def staff_token(websocket: WebSocket, role: str) -> str:
     """Yetkisi olmayan ya da başka siteden gelen bağlantıyı 4401 ile kapatır."""
-    token = websocket.cookies.get(SESSION_COOKIE, "")
+    token = websocket.cookies.get(cookie_name(role), "")
     origin = websocket.headers.get("origin")
-    if session_role(token) in ("admin", role) and (not origin or urlsplit(origin).netloc == websocket.headers.get("host")):
+    if session_role(token) == role and (not origin or urlsplit(origin).netloc == websocket.headers.get("host")):
         manager.tokens[websocket] = token
         return token
     await websocket.accept()
@@ -297,21 +305,27 @@ def admin_login(credentials: AdminLogin, request: Request, response: Response):
     conn.close()
     failed_logins.pop(client, None)
 
+    # Oturum açılmadan reddedilir: başka ekranda açık kalan oturum bozulmasın.
+    if credentials.screen and user["role"] != credentials.screen:
+        raise HTTPException(status_code=403, detail="Bu hesap bu ekrana giremiyor.")
     token = create_session(user["username"], user["role"])
-    response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict",
+    response.set_cookie(cookie_name(user["role"]), token, max_age=SESSION_SECONDS, httponly=True, samesite="strict",
                         secure=request.url.scheme == "https")
     return {"status": "success", "message": "Giriş başarılı!", "token": token, "role": user["role"]}
 
 @app.post("/api/admin/logout")
-def admin_logout(request: Request, response: Response, authorization: str = Header(default="")):
+def admin_logout(request: Request, response: Response, screen: str = "", authorization: str = Header(default="")):
+    """screen verilirse yalnızca o ekranın, verilmezse hepsinin oturumu kapanır."""
     admin_sessions.pop(authorization.removeprefix("Bearer "), None)
-    admin_sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
-    response.delete_cookie(SESSION_COOKIE)
+    for role in (screen,) if screen else ("admin", *STAFF_ROLES):
+        admin_sessions.pop(request.cookies.get(cookie_name(role), ""), None)
+        response.delete_cookie(cookie_name(role))
     return {"message": "Çıkış yapıldı!"}
 
 @app.get("/api/staff/me")
-def staff_me(request: Request, username: str = Depends(require_role("kitchen", "pos"))):
-    return {"username": username, "role": session_role(request.cookies.get(SESSION_COOKIE, ""))}
+def staff_me(request: Request):
+    """Bu tarayıcıda hangi ekranların oturumu açık."""
+    return {"screens": [role for role in ("kitchen", "pos", "admin") if screen_user(request.cookies, role)]}
 
 # --- PERSONEL HESAPLARI (yalnızca yönetici) ---
 

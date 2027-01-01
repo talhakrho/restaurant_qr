@@ -73,36 +73,32 @@
     const chooser = document.getElementById('chooser');
     const error = document.getElementById('error');
     const draw = (el, name) => { el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${SCREENS[name].icon}</svg>`; };
-    const allowed = (role, name) => role === 'admin' || role === name;
 
     chooser.querySelectorAll('[data-screen]').forEach(card => draw(card.querySelector('.icon'), card.dataset.screen));
 
     // Yönetim ekranı çereze ek olarak bu sekmedeki oturum anahtarını da ister.
-    const ready = role => allowed(role, wanted) && (wanted !== 'admin' || sessionStorage.getItem('adminToken'));
+    const ready = open => open.includes(wanted) && (wanted !== 'admin' || sessionStorage.getItem('adminToken'));
 
-    // Giriş yapılmışsa yalnızca hesabın açabildiği ekranlar görünür.
-    function showChooser(role) {
+    function showChooser(open) {
         chooser.hidden = false;
-        chooser.querySelectorAll('[data-screen]').forEach(card => { card.hidden = Boolean(role) && !allowed(role, card.dataset.screen); });
-        document.getElementById('logout').hidden = !role;
+        document.getElementById('logout').hidden = !open.length;
     }
 
-    function showLogin(role) {
+    function showLogin() {
         form.dataset.screen = wanted;
         document.body.dataset.screen = wanted;
         document.body.classList.add('signin');
         document.title = screen.title;
         document.getElementById('title').textContent = screen.title;
         draw(form.querySelector('.icon'), wanted);
-        if (role && !allowed(role, wanted)) error.textContent = 'Açık olan hesap bu ekrana giremiyor.';
         form.hidden = false;
     }
 
     fetch('/api/staff/me').then(async res => {
-        const role = res.ok ? (await res.json()).role : '';
-        if (!screen) showChooser(role);
-        else if (ready(role)) location.replace(screen.url);
-        else showLogin(role);
+        const open = (await res.json()).screens;
+        if (!screen) showChooser(open);
+        else if (ready(open)) location.replace(screen.url);
+        else showLogin();
     });
 
     form.addEventListener('submit', async event => {
@@ -111,7 +107,7 @@
         const res = await fetch('/api/admin/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: form.username.value, password: form.password.value })
+            body: JSON.stringify({ username: form.username.value, password: form.password.value, screen: wanted })
         });
         if (!res.ok) {
             error.textContent = (await res.json()).detail || 'Giriş yapılamadı.';
@@ -120,21 +116,14 @@
         // Yönetim ekranı aynı oturumu kullansın.
         const { token, role } = await res.json();
         form.password.value = '';
-        if (!allowed(role, wanted)) {
-            await fetch('/api/admin/logout', { method: 'POST' });
-            sessionStorage.removeItem('adminToken');
-            error.textContent = 'Bu hesap bu ekrana giremiyor.';
-            return;
-        }
         if (role === 'admin') sessionStorage.setItem('adminToken', token);
-        else sessionStorage.removeItem('adminToken');
         location.replace(screen.url);
     });
 
     document.getElementById('logout').addEventListener('click', async () => {
         await fetch('/api/admin/logout', { method: 'POST' });
         sessionStorage.removeItem('adminToken');
-        showChooser('');
+        showChooser([]);
     });
 </script>
 </body>
