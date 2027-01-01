@@ -11,6 +11,7 @@ Dört ekran aynı sunucu üzerinden gerçek zamanlı çalışır:
 | Ekran | Adres |
 | --- | --- |
 | Müşteri | `http://localhost:8000/static/customer.html?table=1` |
+| Personel girişi | `http://localhost:8000/static/staff.html` |
 | Mutfak | `http://localhost:8000/static/kitchen.html` |
 | Kasa / Garson | `http://localhost:8000/static/pos.html` |
 | Yönetim | `http://localhost:8000/static/admin.html` |
@@ -86,6 +87,7 @@ Kök dizindeki `Server Açma.txt` dosyasına bak.
 
 ## Notlar
 
-- Bu bir demo/okul projesidir. Yönetici şifreleri veritabanında düz metin olarak tutulur; gerçek kullanımda değiştirilmelidir.
-- Yönetim API'si giriş ister. Oturum 12 saat sürer; sunucu yeniden başlayınca yeniden giriş yapılır. Mutfak ve kasa ekranlarında giriş yoktur.
+- Mutfak, kasa ve yönetim ekranları giriş ister; üçü de `admins` tablosundaki hesabı kullanır. Oturum 12 saat sürer; sunucu yeniden başlayınca yeniden giriş yapılır.
+- Şifreler ilk başarılı girişte şifrelenerek (scrypt) saklanır. Art arda 5 hatalı denemeden sonra giriş 5 dakika kapanır.
+- Personel ekranları telefona ya da bilgisayara uygulama olarak eklenebilir (tarayıcı menüsünden "Uygulamayı yükle" / "Ana ekrana ekle"). Bunun için sunucunun HTTPS ile yayınlanması (ya da `localhost`) gerekir.
 - CORS tüm kaynaklara açıktır; yalnızca yerel ağda kullanılmalıdır.
